@@ -1,0 +1,7 @@
+package com.anyfilm.app.data.backend
+
+/** Default device name used when this device is first registered with the backend. */
+expect fun defaultDeviceName(): String
+
+/** Backend platform identifier for this build ("ios", "android", ...). */
+expect fun devicePlatform(): String

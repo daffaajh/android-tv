@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Same orange play mark as the iOS AppIcon, centred inside the adaptive safe zone. -->
+    <path
+        android:fillColor="#FFFA9000"
+        android:pathData="M41,33 L41,75 L78,54 Z" />
+</vector>
