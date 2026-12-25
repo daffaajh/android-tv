@@ -1,10 +1,13 @@
 # AnyFilm Android ProGuard/R8 rules.
-# Release builds currently keep isMinifyEnabled = false; these rules keep the
-# app working if shrinking is enabled later.
+# Release builds run R8 (minify + resource shrinking); keep rules below cover
+# reflection / serialization / Media3 used by the shared and TV code.
 
 # Ktor / OkHttp
 -dontwarn org.slf4j.**
 -dontwarn kotlinx.coroutines.debug.**
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean
+-dontwarn java.lang.management.**
 -keep class io.ktor.** { *; }
 -keep class okhttp3.** { *; }
 -dontwarn okhttp3.**

@@ -19,9 +19,12 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
-    name: Build debug APK + Android unit tests
+    name: Build debug + release APK and run unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -57,7 +60,7 @@ jobs:
           chmod +x gradlew
           ./gradlew :composeApp:assembleDebug :composeApp:testDebugUnitTest --console=plain
 
-      - name: Verify APK
+      - name: Verify debug APK
         run: |
           APK=composeApp/build/outputs/apk/debug/composeApp-debug.apk
           test -f "$APK" || { echo "missing $APK"; exit 1; }
@@ -66,7 +69,7 @@ jobs:
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           "$AAPT" dump badging "$APK" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:|^application-label:|uses-permission:|launchable-activity:" || true
 
-      - name: Upload APK artifact
+      - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: AnyFilm-Android-debug-apk
@@ -80,3 +83,32 @@ jobs:
           name: AnyFilm-Android-test-report
           path: composeApp/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
+
+      - name: Build release APK (R8)
+        run: ./gradlew :composeApp:assembleRelease --console=plain
+
+      - name: Verify release APK
+        run: |
+          APK=composeApp/build/outputs/apk/release/composeApp-release.apk
+          test -f "$APK" || { echo "missing $APK"; exit 1; }
+          ls -lh "$APK"
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnyFilm-Android-release-apk
+          path: composeApp/build/outputs/apk/release/composeApp-release.apk
+          if-no-files-found: error
+
+      - name: Publish APKs to GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="tv-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            composeApp/build/outputs/apk/debug/composeApp-debug.apk \
+            composeApp/build/outputs/apk/release/composeApp-release.apk \
+            --title "AnyFilm Android TV build ${GITHUB_RUN_NUMBER}" \
+            --notes "Auto-built from ${GITHUB_SHA}." \
+            --latest
