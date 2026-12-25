@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -273,7 +274,7 @@ fun AniFamDetailScreen(
                 text = "‹ Back",
                 style = EditorialType.bodySm,
                 color = TextSecondary,
-                modifier = Modifier.clickable { goBack() },
+                modifier = Modifier.tvClickable(focusScale = 1.08f) { goBack() },
             )
         }
         HorizontalDivider(color = HairlineDark)
@@ -392,7 +393,7 @@ fun AniFamDetailScreen(
                                     .fillMaxWidth()
                                     .clip(CardShape)
                                     .background(SurfaceDark)
-                                    .clickable { playEpisode(continueEpisode) }
+                                    .tvClickable(focusScale = 1.02f) { playEpisode(continueEpisode) }
                                     .padding(Spacing.md),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -516,7 +517,7 @@ private fun EpisodeRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .tvClickable(focusScale = 1.02f, onClick = onClick)
                 .padding(vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {

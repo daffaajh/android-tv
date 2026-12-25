@@ -26,7 +26,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -41,13 +53,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.anyfilm.app.PlayerPrefs
 import com.anyfilm.app.VideoPlayer
 import com.anyfilm.app.data.DubOption
 import com.anyfilm.app.data.PlaybackRequest
+import com.anyfilm.app.data.backend.BackendClient
+import com.anyfilm.app.data.backend.PairingInitiateResponse
+import com.anyfilm.app.data.backend.PairingStatus
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import com.anyfilm.app.data.Provider
 import com.anyfilm.app.data.RealtimeEvent
 import com.anyfilm.app.data.RealtimeHub
@@ -68,6 +107,7 @@ import com.anyfilm.app.data.provider.MovieBoxDub
 import com.anyfilm.app.data.provider.MovieBoxSubtitle
 import com.anyfilm.app.data.provider.PlayStream
 import com.anyfilm.app.data.provider.SharedMovieBoxClient
+import com.anyfilm.app.data.provider.parseSeasons
 import com.anyfilm.app.data.provider.SharedMovieBoxWebClient
 import com.anyfilm.app.data.provider.autoStream
 import com.anyfilm.app.data.provider.dedupeSubtitles
@@ -80,6 +120,7 @@ import com.anyfilm.app.data.provider.resolveMovieBoxPlayback
 import com.anyfilm.app.data.subtitle.SubtitleCue
 import com.anyfilm.app.data.subtitle.cueAt
 import com.anyfilm.app.data.subtitle.parseSubtitleCues
+import com.anyfilm.app.PlayerFullscreenEffect
 import com.anyfilm.app.rememberPlayerController
 import com.anyfilm.app.seekBy
 import com.anyfilm.app.theme.CanvasDark
@@ -99,8 +140,13 @@ import com.anyfilm.app.toggle
 import com.anyfilm.app.ui.components.ChoicePill
 import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.ErrorBlock
+import com.anyfilm.app.ui.components.PairingDialog
 import com.anyfilm.app.ui.components.SectionEyebrow
+import com.anyfilm.app.data.backend.deviceSupportsTv
 import com.anyfilm.app.ui.components.friendlyErrorMessage
+import com.anyfilm.app.ui.tv.TvRequestInitialFocus
+import com.anyfilm.app.ui.tv.isTvUi
+import com.anyfilm.app.ui.tv.tvClickable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
@@ -139,7 +185,18 @@ fun PlayerScreen(
     val historyId = request.subjectId ?: request.streamUrl
     var currentSe by remember(request) { mutableStateOf(request.se) }
     var currentEp by remember(request) { mutableStateOf(request.ep) }
+    var episodeNumbers by remember(request) { mutableStateOf(request.episodeNumbers) }
+    var seasonResolutions by remember(request) { mutableStateOf<List<Int>>(emptyList()) }
     var autoNext by remember(request) { mutableStateOf(true) }
+
+    // --- Pairing TV State ---
+    val isTvDevice = remember { deviceSupportsTv() }
+    var pairingDialogOpen by remember(request) { mutableStateOf(false) }
+    var pairingCode by remember(request) { mutableStateOf("") }
+    var pairingStatus by remember(request) { mutableStateOf<String?>(null) }
+    var pairingProgress by remember(request) { mutableStateOf(0) }
+    var isPairing by remember(request) { mutableStateOf(false) }
+    var pairedDeviceName by remember(request) { mutableStateOf<String?>(null) }
     var pendingSeekMs by remember(request) {
         mutableStateOf(WatchHistory.resumeFor(historyId, currentSe, currentEp)?.positionMs ?: 0L)
     }
@@ -152,9 +209,32 @@ fun PlayerScreen(
     var locked by remember(request) { mutableStateOf(false) }
     var subtitleOffsetMs by remember(request) { mutableStateOf(0L) }
     var showEpisodes by remember(request) { mutableStateOf(false) }
+    var playbackSettingsOpen by remember(request) { mutableStateOf(false) }
+    var fullscreen by remember(request) { mutableStateOf(false) }
+    PlayerFullscreenEffect(fullscreen)
     val episodeListState = rememberLazyListState()
     val cellular = remember { isCellularNetwork() }
     val scope = rememberCoroutineScope()
+    // TV: the player is always a full-screen video surface driven by the remote.
+    val tvUi = isTvUi()
+    val tvFullscreen = fullscreen || tvUi
+    val playFocus = remember { FocusRequester() }
+    val settingsCloseFocus = remember { FocusRequester() }
+    LaunchedEffect(tvUi) {
+        if (tvUi) controller.state.controlsVisible = true
+    }
+    LaunchedEffect(tvUi, controller.state.controlsVisible, playbackSettingsOpen) {
+        if (tvUi && controller.state.controlsVisible && !playbackSettingsOpen) {
+            kotlinx.coroutines.delay(100)
+            runCatching { playFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(tvUi, playbackSettingsOpen) {
+        if (tvUi && playbackSettingsOpen) {
+            kotlinx.coroutines.delay(100)
+            runCatching { settingsCloseFocus.requestFocus() }
+        }
+    }
     // Backend session: true once this screen owns the account's active stream.
     var backendSessionActive by remember(request) { mutableStateOf(false) }
     // 409 from start: another device is streaming, offer to move it here.
@@ -173,6 +253,11 @@ fun PlayerScreen(
     // Only realtime events newer than the moment this player opened count.
     val playerOpenSeq = remember(request) { RealtimeHub.lastEvent?.seq ?: 0L }
 
+    // Keep playback hard-stopped for as long as the conflict card is visible.
+    LaunchedEffect(busyDeviceName) {
+        if (busyDeviceName != null) controller.stop()
+    }
+
     /** Pauses and pops this player exactly once (conflict, handoff, takeover exit). */
     fun leavePlayer() {
         if (exited) return
@@ -183,10 +268,11 @@ fun PlayerScreen(
 
     val se = if (request.isSeries) currentSe else 0
     val ep = if (request.isSeries) currentEp else 0
-    val nextEpisode = request.episodeNumbers.filter { it > currentEp }.minOrNull()
-    val prevEpisode = request.episodeNumbers.filter { it < currentEp }.maxOrNull()
-    // Duration stays 0 until the item is ready: that is the buffering signal.
-    val buffering = controller.state.durationMs <= 0 && controller.state.errorMessage == null
+    val nextEpisode = episodeNumbers.filter { it > currentEp }.minOrNull()
+    val prevEpisode = episodeNumbers.filter { it < currentEp }.maxOrNull()
+    // Real buffering state from the native player (duration may be indefinite on HLS).
+    val buffering = controller.state.isBuffering && controller.state.errorMessage == null
+
 
     // Resolve streams and subtitle tracks for the active subject/resource.
     LaunchedEffect(activeSubjectId, currentSe, currentEp, reload) {
@@ -198,9 +284,9 @@ fun PlayerScreen(
             val client = SharedMovieBoxClient
             var rid = activeResourceId
             var ex: MovieBoxDetailExtras? = null
-            if (rid == null) {
+            if (rid == null || dubs.isEmpty()) {
                 ex = client.detailExtras(subjectId)
-                rid = ex.resourceId
+                if (rid == null) rid = ex.resourceId
                 dubs = mergeDubOptions(dubs, ex.dubs)
             }
             if (rid == null) {
@@ -308,6 +394,52 @@ fun PlayerScreen(
         }
     }
 
+    // Stale signed URLs saved by "Lanjutkan menonton" can fail; recover by
+    // resolving the title from the provider once (Search works because Detail
+    // supplies fresh subject/resource ids).
+    var recoveredResume by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(controller.state.errorMessage, streamUrl) {
+        val error = controller.state.errorMessage ?: return@LaunchedEffect
+        if (recoveredResume || activeSubjectId != null || request.title.isBlank()) return@LaunchedEffect
+        if (error.contains("404", ignoreCase = true) || error.contains("403", ignoreCase = true) ||
+            error.contains("server", ignoreCase = true) || error.contains("tidak", ignoreCase = true)
+        ) {
+            recoveredResume = true
+            try {
+                val match = SharedMovieBoxClient.searchMovies(request.title)
+                    .firstOrNull { it.title.equals(request.title, ignoreCase = true) }
+                    ?: SharedMovieBoxClient.searchMovies(request.title).firstOrNull()
+                if (match != null) {
+                    activeSubjectId = match.id
+                    activeResourceId = null
+                    streamUrl = ""
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the original error message.
+            }
+        }
+    }
+
+    // "Lanjutkan menonton" / handoff / downloads may not carry episodeNumbers.
+    // Resolve them from the provider so the episode list always shows for series.
+    LaunchedEffect(request.isSeries, activeSubjectId, currentSe, episodeNumbers) {
+        if (!request.isSeries || episodeNumbers.isNotEmpty()) return@LaunchedEffect
+        val sid = activeSubjectId ?: return@LaunchedEffect
+        try {
+            val parsed = parseSeasons(SharedMovieBoxClient.seasonInfo(sid))
+            val season = parsed.firstOrNull { it.se == currentSe } ?: parsed.firstOrNull()
+            val maxEp = season?.maxEp ?: 0
+            if (maxEp > 0) episodeNumbers = (1..maxEp).toList()
+            if (!season?.resolutions.isNullOrEmpty()) seasonResolutions = season.resolutions
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Leave list empty if the provider cannot resolve seasons.
+        }
+    }
+
     // Some streams decode audio but no video: advance to the next candidate.
     LaunchedEffect(controller.state.videoSize) {
         if (controller.state.videoSize != "audio-only") return@LaunchedEffect
@@ -349,7 +481,7 @@ fun PlayerScreen(
     // Opening the episode list should land on the episode being played.
     LaunchedEffect(showEpisodes) {
         if (!showEpisodes) return@LaunchedEffect
-        val index = request.episodeNumbers.indexOf(currentEp)
+        val index = episodeNumbers.indexOf(currentEp)
         if (index >= 0) episodeListState.scrollToItem(index)
     }
 
@@ -426,6 +558,27 @@ fun PlayerScreen(
         status = "Mencoba stream ${next.label}…"
     }
 
+    // Watchdog: if playback stays buffered for 12s, hop to the next stream or reload
+    // so a stalled stream never leaves the spinner stuck forever.
+    LaunchedEffect(streamUrl, reload) {
+        var stuckMs = 0L
+        var attempts = 0
+        while (attempts < 2) {
+            delay(1_000L)
+            if (controller.state.isBuffering && controller.state.errorMessage == null) {
+                stuckMs += 1_000L
+                if (stuckMs >= 12_000L) {
+                    attempts++
+                    stuckMs = 0L
+                    tryNextStream()
+                    break
+                }
+            } else {
+                stuckMs = 0L
+            }
+        }
+    }
+
     LaunchedEffect(currentEp) { autoNext = true }
 
     // Auto-next a couple of seconds before the episode ends.
@@ -434,7 +587,7 @@ fun PlayerScreen(
             .collect { (position, duration) ->
                 if (!autoNext || duration <= 0) return@collect
                 if (position >= duration - 2_000) {
-                    val next = request.episodeNumbers.filter { it > currentEp }.minOrNull() ?: return@collect
+                    val next = episodeNumbers.filter { it > currentEp }.minOrNull() ?: return@collect
                     goToEpisode(next)
                 }
             }
@@ -478,9 +631,9 @@ fun PlayerScreen(
                 busyDeviceName = busyError?.activeDeviceName?.takeIf { it.isNotBlank() }
                     ?: activeDeviceName(message)
                 handoffError = null
-                // The account is already watching elsewhere: do not keep
-                // playing locally while the conflict card is shown.
-                controller.pause()
+                // The account is already watching elsewhere (any title): hard-stop
+                // local playback so two devices can never stream at the same time.
+                controller.stop()
             }
             logBackendFailure("start", e)
         }
@@ -649,32 +802,72 @@ fun PlayerScreen(
         }
     }
 
+    // TV remote shortcuts: seek / toggle when focus is not on a control, and
+    // any D-pad press brings the HUD back when it is hidden.
+    fun handleTvKey(event: KeyEvent): Boolean {
+        if (!tvUi || event.type != KeyEventType.KeyDown || playbackSettingsOpen) return false
+        return when (event.key) {
+            Key.DirectionLeft -> {
+                controller.seekBy(-10_000L)
+                controller.state.controlsVisible = true
+                controller.state.gestureLabel = "-10s"
+                true
+            }
+            Key.DirectionRight -> {
+                controller.seekBy(10_000L)
+                controller.state.controlsVisible = true
+                controller.state.gestureLabel = "+10s"
+                true
+            }
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                controller.toggle()
+                controller.state.controlsVisible = true
+                true
+            }
+            Key.DirectionUp, Key.DirectionDown -> {
+                if (!controller.state.controlsVisible) {
+                    controller.state.controlsVisible = true
+                    true
+                } else {
+                    false
+                }
+            }
+            else -> false
+        }
+    }
+
     Column(
         modifier
             .fillMaxSize()
-            .background(CanvasDark),
+            .background(CanvasDark)
+            .then(if (tvUi) Modifier.onKeyEvent { handleTvKey(it) } else Modifier),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹ Back",
-                style = EditorialType.bodySm,
-                color = TextSecondary,
-                modifier = Modifier.clickable(onClick = onBack),
-            )
+        if (!tvFullscreen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "< Back",
+                    style = EditorialType.bodySm,
+                    color = TextSecondary,
+                    modifier = Modifier.clickable(onClick = onBack),
+                )
+            }
+            HorizontalDivider(color = HairlineDark)
         }
-        HorizontalDivider(color = HairlineDark)
 
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(if (tvFullscreen) Modifier.weight(1f) else Modifier.aspectRatio(16f / 9f)),
+        ) {
             VideoPlayer(
                 url = streamUrl,
                 modifier = Modifier.fillMaxSize(),
                 controller = controller,
-                // Rendered natively inside AVKit so it also survives fullscreen.
                 subtitleText = cues.cueAt(controller.state.positionMs - subtitleOffsetMs)?.text,
                 subtitleStyle = subtitleStyle,
             )
@@ -709,63 +902,40 @@ fun PlayerScreen(
                     }
                 }
             }
-        }
 
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Spacing.lg),
-        ) {
-            busyDeviceName?.let { deviceName ->
-                Spacer(Modifier.height(Spacing.lg))
+            // Playback UI: semua kontrol & pengaturan ada di atas video
+            if (playbackSettingsOpen) {
                 Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Graphite, RoundedCornerShape(Spacing.md))
-                        .padding(Spacing.md),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.92f))
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
                 ) {
-                    Text(
-                        text = "$deviceName sedang menonton, silahkan keluar",
-                        style = EditorialType.bodySm,
-                        color = TextHeadline,
-                    )
-                    Spacer(Modifier.height(Spacing.xxs))
-                    Text(
-                        text = "Hanya satu perangkat yang bisa menonton dalam satu akun. " +
-                            "Pindahkan sesi ke perangkat ini atau keluar dari pemutar.",
-                        style = EditorialType.caption,
-                        color = TextSecondary,
-                    )
-                    handoffError?.let { message ->
-                        Spacer(Modifier.height(Spacing.xs))
-                        Text(message, style = EditorialType.caption, color = LiveRed)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Pengaturan", style = EditorialType.headlineSm, color = Color.White)
+                        Spacer(Modifier.weight(1f))
+                        PlayerOverlayButton(
+                            onClick = { playbackSettingsOpen = false },
+                            modifier = Modifier.focusRequester(settingsCloseFocus),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Tutup", tint = Color.White)
+                        }
                     }
                     Spacer(Modifier.height(Spacing.sm))
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        DarkPill(if (handoffBusy) "Memindahkan…" else "Pindahkan ke perangkat ini") {
-                            if (!handoffBusy) moveSessionHere()
-                        }
-                        DarkPill("Keluar") {
-                            busyDeviceName = null
-                            handoffError = null
-                            leavePlayer()
+                    // Tampilan / Aspect ratio: Sesuai (Fit), Penuhi (Zoom), Regang (Fill)
+                    SectionEyebrow("Tampilan")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        items(listOf("Sesuai" to 0, "Penuhi" to 1, "Regang" to 2)) { (label, mode) ->
+                            ChoicePill(label, selected = controller.state.resizeMode == mode) {
+                                controller.state.resizeMode = mode
+                            }
                         }
                     }
-                }
-            }
-            if (locked) {
-                Spacer(Modifier.height(Spacing.lg))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Player terkunci", style = EditorialType.bodySm, color = TextSecondary)
-                    Spacer(Modifier.weight(1f))
-                    DarkPill("Buka kunci") {
-                        locked = false
-                        controller.state.gesturesEnabled = true
-                    }
-                }
-                Spacer(Modifier.height(Spacing.huge))
-            } else {
+                    Spacer(Modifier.height(Spacing.sm))
             Spacer(Modifier.height(Spacing.lg))
             Text(request.title, style = EditorialType.headlineMd, color = TextHeadline)
             Spacer(Modifier.height(Spacing.xxs))
@@ -884,25 +1054,9 @@ fun PlayerScreen(
                 if (inIntro && introEnd != null) {
                     item { DarkPill("Lewati intro") { controller.seekTo(introEnd * 1000L) } }
                 }
-                if (request.episodeNumbers.isNotEmpty()) {
+                if (episodeNumbers.isNotEmpty()) {
                     item {
                         ChoicePill("Episode", selected = showEpisodes) { showEpisodes = !showEpisodes }
-                    }
-                }
-            }
-
-            if (showEpisodes && request.episodeNumbers.isNotEmpty()) {
-                Spacer(Modifier.height(Spacing.md))
-                SectionEyebrow("Daftar episode")
-                Spacer(Modifier.height(Spacing.xs))
-                LazyColumn(
-                    state = episodeListState,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-                ) {
-                    items(request.episodeNumbers) { number ->
-                        EpisodeRow(number = number, current = number == currentEp) {
-                            goToEpisode(number)
-                        }
                     }
                 }
             }
@@ -974,21 +1128,32 @@ fun PlayerScreen(
                 }
             }
 
-            if (hlsVariants.isNotEmpty()) {
-                Spacer(Modifier.height(Spacing.lg))
-                SectionEyebrow("Resolusi")
-                Spacer(Modifier.height(Spacing.md))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    item {
-                        ChoicePill("Auto", selected = preferredHeight == 0) {
-                            preferredHeight = 0
-                            controller.setPreferredResolution(if (cellular) 480 else 720)
-                        }
+            val availableHeights = (
+                seasonResolutions +
+                    hlsVariants.map { it.height } +
+                    streams.mapNotNull { it.resolution.takeIf { r -> r > 0 } } +
+                    listOf(480, 720, 1080)
+                ).distinct().sorted()
+            Spacer(Modifier.height(Spacing.lg))
+            SectionEyebrow("Resolusi")
+            Spacer(Modifier.height(Spacing.md))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                item {
+                    ChoicePill("Auto", selected = preferredHeight == 0) {
+                        preferredHeight = 0
+                        controller.setPreferredResolution(if (cellular) 480 else 720)
                     }
-                    items(hlsVariants, key = { it.height }) { variant ->
-                        ChoicePill("${variant.height}p", selected = preferredHeight == variant.height) {
-                            preferredHeight = variant.height
-                            controller.setPreferredResolution(variant.height)
+                }
+                items(availableHeights, key = { it }) { height ->
+                    ChoicePill("${height}p", selected = preferredHeight == height) {
+                        preferredHeight = height
+                        controller.setPreferredResolution(height)
+                        // Prefer a progressive stream matching the selected resolution.
+                        streams.firstOrNull { it.resolution == height && it.url != streamUrl }?.let { target ->
+                            pendingSeekMs = controller.state.positionMs
+                            autoQuality = false
+                            streamUrl = target.url
+                            streamCookie = target.signCookie.ifBlank { request.cookie }
                         }
                     }
                 }
@@ -1079,9 +1244,9 @@ fun PlayerScreen(
                 DarkPill("Reset") { subtitleOffsetMs = 0 }
             }
 
-            if (dubs.size > 1) {
+            if (dubs.isNotEmpty()) {
                 Spacer(Modifier.height(Spacing.lg))
-                SectionEyebrow("Audio")
+                SectionEyebrow("Audio / Dubbing")
                 Spacer(Modifier.height(Spacing.md))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     items(dubs, key = { it.subjectId }) { dub ->
@@ -1098,17 +1263,251 @@ fun PlayerScreen(
                     }
                 }
             }
+                }
+            } else {
+                // HUD tampil/hilang dengan 1 ketukan pada video (lihat VideoPlayer.android.kt).
+                if (controller.state.controlsVisible) {
+                    // Top-right: Settings icon + Pindah perangkat icon.
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(if (tvUi) Spacing.lg else Spacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    ) {
+                        PlayerOverlayButton(onClick = { playbackSettingsOpen = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = "Pengaturan",
+                                tint = Color.White,
+                            )
+                        }
+                        PlayerOverlayButton(onClick = { openDevicePicker() }) {
+                            Icon(
+                                imageVector = Icons.Filled.Cast,
+                                contentDescription = "Pindah perangkat",
+                                tint = Color.White,
+                            )
+                        }
+                        PlayerOverlayButton(
+                            onClick = {
+                                pairingStatus = null
+                                pairingProgress = 0
+                                pairedDeviceName = null
+                                isPairing = true
+                                pairingDialogOpen = true
+                            },
+                        ) {
+                            Text(
+                                text = "QR",
+                                style = EditorialType.caption,
+                                color = Color.White,
+                            )
+                        }
+                    }
 
+                    // Compact transport bar over the video.
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = Spacing.sm, vertical = if (tvUi) Spacing.sm else Spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PlayerTransportButton(onClick = { controller.seekBy(-10_000L) }) {
+                            Icon(Icons.Filled.Replay10, contentDescription = "Mundur 10 detik", tint = Color.White)
+                        }
+                        PlayerTransportButton(
+                            onClick = { controller.toggle() },
+                            modifier = Modifier.focusRequester(playFocus),
+                        ) {
+                            Icon(
+                                imageVector = if (controller.state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (controller.state.isPlaying) "Jeda" else "Putar",
+                                tint = Color.White,
+                            )
+                        }
+                        PlayerTransportButton(onClick = { controller.seekBy(10_000L) }) {
+                            Icon(Icons.Filled.Forward10, contentDescription = "Maju 10 detik", tint = Color.White)
+                        }
+                        val duration = controller.state.durationMs
+                        Text(
+                            text = "${formatTime(controller.state.positionMs)} / ${formatTime(duration)}",
+                            style = EditorialType.caption,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = Spacing.xs),
+                        )
+                        if (duration > 0) {
+                            val fraction = (controller.state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+                            var barWidthPx by remember { mutableStateOf(1f) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(20.dp)
+                                    .padding(horizontal = Spacing.xs)
+                                    .onGloballyPositioned { barWidthPx = it.size.width.toFloat().coerceAtLeast(1f) }
+                                    .pointerInput(duration) {
+                                        detectTapGestures { offset ->
+                                            controller.seekTo(((offset.x / barWidthPx).coerceIn(0f, 1f) * duration).toLong())
+                                        }
+                                    },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.30f)),
+                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(fraction)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White),
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (!tvUi) {
+                            PlayerTransportButton(onClick = { fullscreen = !fullscreen }) {
+                                Icon(
+                                    imageVector = if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                    contentDescription = "Layar penuh",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Halaman bawah: hanya Back, Next/Prev, dan Daftar Episode (kali serial)
+        if (!tvFullscreen) {
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.lg),
+        ) {
+            busyDeviceName?.let { deviceName ->
+                Spacer(Modifier.height(Spacing.lg))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Graphite, RoundedCornerShape(Spacing.md))
+                        .padding(Spacing.md),
+                ) {
+                    Text(
+                        text = "$deviceName sedang menonton, silahkan keluar",
+                        style = EditorialType.bodySm,
+                        color = TextHeadline,
+                    )
+                    Spacer(Modifier.height(Spacing.xxs))
+                    Text(
+                        text = "Hanya satu perangkat yang bisa menonton dalam satu akun. " +
+                            "Pindahkan sesi ke perangkat ini atau keluar dari pemutar.",
+                        style = EditorialType.caption,
+                        color = TextSecondary,
+                    )
+                    handoffError?.let { message ->
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(message, style = EditorialType.caption, color = LiveRed)
+                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        DarkPill(if (handoffBusy) "Memindahkan..." else "Pindahkan ke perangkat ini") {
+                            if (!handoffBusy) moveSessionHere()
+                        }
+                        DarkPill("Keluar") {
+                            busyDeviceName = null
+                            handoffError = null
+                            leavePlayer()
+                        }
+                    }
+                }
+            }
+            if (locked) {
+                Spacer(Modifier.height(Spacing.lg))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Player terkunci", style = EditorialType.bodySm, color = TextSecondary)
+                    Spacer(Modifier.weight(1f))
+                    DarkPill("Buka kunci") {
+                        locked = false
+                        controller.state.gesturesEnabled = true
+                    }
+                }
+            }
+            Spacer(Modifier.height(Spacing.lg))
+            Text(request.title, style = EditorialType.headlineMd, color = TextHeadline)
+            Spacer(Modifier.height(Spacing.md))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                if (prevEpisode != null) {
+                    DarkPill("< Prev") { goToEpisode(prevEpisode) }
+                }
+                if (nextEpisode != null) {
+                    DarkPill("Next >") { goToEpisode(nextEpisode) }
+                }
+                DarkPill("< Back") { onBack() }
+            }
+            pairedDeviceName?.takeIf { it.isNotBlank() }?.let { name ->
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    text = "TV terhubung: $name",
+                    style = EditorialType.caption,
+                    color = TextSecondary,
+                )
+            }
+            if (episodeNumbers.isNotEmpty()) {
+                Spacer(Modifier.height(Spacing.lg))
+                SectionEyebrow("Daftar episode")
+                Spacer(Modifier.height(Spacing.xs))
+                LazyColumn(
+                    state = episodeListState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                ) {
+                    items(episodeNumbers) { number ->
+                        EpisodeRow(number = number, current = number == currentEp) {
+                            goToEpisode(number)
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(Spacing.xl))
             DarkPill("Back to detail") { onBack() }
             Spacer(Modifier.height(Spacing.huge))
-            }
+        }
+        }
+    }
+
+        if (pairingDialogOpen) {
+            PairingDialog(
+                isTv = isTvDevice,
+                onDismiss = {
+                    pairingDialogOpen = false
+                    isPairing = false
+                },
+                onPaired = { name ->
+                    pairedDeviceName = name
+                    pairingStatus = "done"
+                    pairingProgress = 100
+                    isPairing = false
+                    pairingDialogOpen = false
+                    // On a TV the paired account replaces the signed-out player:
+                    // leave the player so the shell lands on Home.
+                    if (isTvDevice) onBack()
+                },
+            )
         }
 
         if (pickerOpen) {
             val currentId = SharedBackendClient.currentDevice?.id
             val candidates = pickerDevices.filter { device ->
-                device.id != currentId && device.online && device.supportsTv
+                device.id != currentId && device.online && device.supportsTv &&
+                    device.platform.lowercase() != "android"
             }
             AlertDialog(
                 onDismissRequest = { if (!switchBusy) pickerOpen = false },
@@ -1207,6 +1606,44 @@ fun PlayerScreen(
                 },
             )
         }
+    }
+
+/**
+ * Overlay control on the video surface (settings, cast, QR, close). Uses
+ * [tvClickable] so it renders a focus glow ring on TV and stays a plain
+ * 44pt target on phones.
+ */
+@Composable
+private fun PlayerOverlayButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .tvClickable(shape = CircleShape, focusScale = 1.12f, onClick = onClick)
+            .background(Color.Black.copy(alpha = 0.65f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+/** Transport-bar button (seek, play/pause, fullscreen) with the TV glow ring. */
+@Composable
+private fun PlayerTransportButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .tvClickable(shape = CircleShape, focusScale = 1.14f, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 

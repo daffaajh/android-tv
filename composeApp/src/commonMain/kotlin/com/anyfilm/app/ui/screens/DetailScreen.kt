@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
@@ -396,7 +397,7 @@ fun DetailScreen(
                 text = "‹ Back",
                 style = EditorialType.bodySm,
                 color = TextSecondary,
-                modifier = Modifier.clickable(onClick = onBack),
+                modifier = Modifier.tvClickable(focusScale = 1.03f, onClick = onBack),
             )
         }
         HorizontalDivider(color = HairlineDark)
@@ -524,7 +525,7 @@ fun DetailScreen(
                                 text = "✕",
                                 style = EditorialType.bodySm,
                                 color = TextSecondary,
-                                modifier = Modifier.clickable { showDownloadSheet = false },
+                                modifier = Modifier.tvClickable(focusScale = 1.08f) { showDownloadSheet = false },
                             )
                         }
                         Spacer(Modifier.height(Spacing.md))

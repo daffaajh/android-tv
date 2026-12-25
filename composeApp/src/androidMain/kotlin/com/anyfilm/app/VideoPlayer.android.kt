@@ -85,6 +85,11 @@ actual fun VideoPlayer(
             },
             update = { view ->
                 if (view.player !== active.player) view.player = active.player
+                view.resizeMode = when (active.state.resizeMode) {
+                    1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
             },
             onRelease = { view -> view.player = null },
         )
@@ -191,6 +196,8 @@ private suspend fun PointerInputScope.detectPlayerGestures(controller: AndroidPl
                 if (!isDoubleTap) {
                     taps.lastTapTime = now
                     taps.lastTapX = start.x
+                    // Single tap toggles the playback HUD (first tap hides, second shows).
+                    controller.state.controlsVisible = !controller.state.controlsVisible
                 } else {
                     taps.lastTapTime = 0L
                     controller.state.hudProgress = null

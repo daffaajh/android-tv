@@ -55,6 +55,7 @@ data class RealtimeEvent(
     val se: Int? = null,
     val ep: Int? = null,
     val isSeries: Boolean? = null,
+    val autoPlay: Boolean = false,
     val session: HandoffSession? = null,
 ) {
     /**
@@ -387,6 +388,7 @@ object RealtimeHub {
                 ?.takeIf { it > 0 } ?: session?.ep,
             isSeries = root.bool("isSeries", "is_series", "series")
                 ?: session?.isSeries,
+            autoPlay = root.bool("autoPlay", "auto_play") == true,
             session = session,
         )
     }

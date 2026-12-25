@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +38,9 @@ import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchEntry
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.SharedBackendClient
+import com.anyfilm.app.data.backend.deviceSupportsTv
 import com.anyfilm.app.data.download.DownloadStore
+import com.anyfilm.app.data.provider.SharedMovieBoxClient
 import com.anyfilm.app.theme.Amber
 import com.anyfilm.app.theme.AnyFilmTheme
 import com.anyfilm.app.theme.CanvasDark
@@ -60,8 +64,16 @@ import com.anyfilm.app.ui.screens.HomeScreen
 import com.anyfilm.app.ui.screens.PlayerScreen
 import com.anyfilm.app.ui.screens.ProfileScreen
 import com.anyfilm.app.ui.screens.SearchScreen
+import com.anyfilm.app.ui.tv.LocalTvMode
+import com.anyfilm.app.ui.tv.TvDensityScale
+import com.anyfilm.app.ui.tv.TvOnboarding
+import com.anyfilm.app.ui.tv.TvPairingScreen
+import com.anyfilm.app.ui.tv.TvTopBar
+import com.anyfilm.app.ui.tv.tvClickable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 sealed interface Route {
     data object Home : Route
@@ -88,10 +100,32 @@ private fun isSameDetail(a: Route, b: Route): Boolean =
 
 @Composable
 fun App() {
-    AnyFilmTheme {
+    // Leanback-capable devices get the 10-foot shell: the same screens, but
+    // with a TV-only provider that turns tvClickable into glow buttons, plus
+    // a top navigation bar and a QR onboarding gate while signed out.
+    val tv = remember { deviceSupportsTv() }
+    CompositionLocalProvider(LocalTvMode provides tv) {
+        AnyFilmTheme {
+            TvDensityScale { AppContent(tv) }
+        }
+    }
+}
+
+@Composable
+private fun AppContent(tv: Boolean) {
+    run {
         val backStack = remember { mutableStateListOf<Route>(Route.Home) }
         val current = backStack.last()
         var realtimeBanner by remember { mutableStateOf<RealtimeEvent?>(null) }
+        val handoffScope = rememberCoroutineScope()
+        // TV only: onboarding ("belum terhubung") → QR pairing → Home.
+        var tvPairingOpen by remember { mutableStateOf(false) }
+        // Start any onboarding transition from a clean Home stack.
+        val enterTvHome = {
+            backStack.clear()
+            backStack.add(Route.Home)
+            tvPairingOpen = false
+        }
 
         LaunchedEffect(Unit) {
             DownloadStore.load()
@@ -101,10 +135,11 @@ fun App() {
         // isLoggedIn is a plain getter, not snapshot state, and login/logout can
         // happen on any screen; poll it so the shell follows the account.
         var loggedIn by remember { mutableStateOf(SharedBackendClient.isLoggedIn) }
-        LaunchedEffect(Unit) {
+        LaunchedEffect(tv) {
             while (true) {
                 loggedIn = SharedBackendClient.isLoggedIn
-                delay(LOGIN_POLL_MS)
+                // On a TV waiting for pairing, pick up the adopted handoff fast.
+                delay(if (tv && !loggedIn) 800L else LOGIN_POLL_MS)
             }
         }
 
@@ -207,53 +242,128 @@ fun App() {
         val playHandoff: (RealtimeEvent) -> Unit = { event ->
             val session = event.session
             if (session != null) {
-                val known = WatchHistory.entries.firstOrNull {
-                    it.title.isNotBlank() && it.title.equals(session.title, ignoreCase = true)
-                }
-                val subjectId = session.subjectId ?: known?.subjectId?.takeIf { it.isNotBlank() }
-                val request = PlaybackRequest(
-                    title = session.title.ifBlank { known?.title ?: "Lanjutkan menonton" },
-                    streamUrl = session.streamUrl.ifBlank { known?.streamUrl.orEmpty() },
-                    provider = if (!subjectId.isNullOrBlank()) Provider.MovieBox else Provider.Archive,
-                    subjectId = subjectId?.takeIf { it.isNotBlank() },
-                    resourceId = session.resourceId ?: known?.resourceId,
-                    se = session.se ?: known?.se ?: 1,
-                    ep = session.ep ?: known?.ep ?: 1,
-                    isSeries = session.isSeries ?: known?.isSeries ?: false,
-                    cookie = session.cookie.ifBlank { known?.cookie.orEmpty() },
-                    posterUrl = session.posterUrl.ifBlank { known?.posterUrl.orEmpty() },
-                )
-                if (session.positionMs > 0) {
-                    val historyId = request.subjectId ?: request.streamUrl
-                    if (historyId.isNotBlank()) {
-                        WatchHistory.save(
-                            WatchEntry(
-                                key = WatchHistory.keyOf(historyId, request.se, request.ep),
-                                title = request.title,
-                                subjectId = request.subjectId.orEmpty(),
-                                resourceId = request.resourceId,
-                                se = request.se,
-                                ep = request.ep,
-                                isSeries = request.isSeries,
-                                positionMs = session.positionMs,
-                                durationMs = session.durationMs,
-                                posterUrl = request.posterUrl,
-                                streamUrl = request.streamUrl,
-                                cookie = request.cookie,
-                            ),
-                        )
+                handoffScope.launch {
+                    var known = WatchHistory.entries.firstOrNull {
+                        it.title.isNotBlank() && it.title.equals(session.title, ignoreCase = true)
                     }
+                    var subjectId = session.subjectId ?: known?.subjectId?.takeIf { it.isNotBlank() }
+                    var streamUrl = session.streamUrl.ifBlank { known?.streamUrl.orEmpty() }
+                    // Handoff dari backend hanya membawa judul + posisi (tanpa URL stream).
+                    // Jika perangkat ini belum pernah memutar judul itu, cari subjectId
+                    // lewat katalog MovieBox supaya PlayerScreen bisa me-resolve stream.
+                    if (subjectId.isNullOrBlank() && streamUrl.isBlank() && session.title.isNotBlank()) {
+                        try {
+                            val match = SharedMovieBoxClient.searchMovies(session.title)
+                                .firstOrNull { it.title.equals(session.title, ignoreCase = true) }
+                                ?: SharedMovieBoxClient.searchMovies(session.title).firstOrNull()
+                            if (match != null) {
+                                subjectId = match.id
+                                if (known == null) {
+                                    known = WatchEntry(
+                                        key = WatchHistory.keyOf(match.id, session.se ?: 1, session.ep ?: 1),
+                                        title = match.title,
+                                        subjectId = match.id,
+                                        resourceId = null,
+                                        se = session.se ?: 1,
+                                        ep = session.ep ?: 1,
+                                        isSeries = session.isSeries ?: false,
+                                        positionMs = session.positionMs,
+                                        durationMs = session.durationMs,
+                                        posterUrl = session.posterUrl.ifBlank { match.posterUrl },
+                                        streamUrl = "",
+                                        cookie = "",
+                                    )
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Fall back to the local history / empty URL case.
+                        }
+                    }
+                    val request = PlaybackRequest(
+                        title = session.title.ifBlank { known?.title ?: "Lanjutkan menonton" },
+                        streamUrl = streamUrl,
+                        provider = if (!subjectId.isNullOrBlank()) Provider.MovieBox else Provider.Archive,
+                        subjectId = subjectId?.takeIf { it.isNotBlank() },
+                        resourceId = session.resourceId ?: known?.resourceId,
+                        se = session.se ?: known?.se ?: 1,
+                        ep = session.ep ?: known?.ep ?: 1,
+                        isSeries = session.isSeries ?: known?.isSeries ?: false,
+                        cookie = session.cookie.ifBlank { known?.cookie.orEmpty() },
+                        posterUrl = session.posterUrl.ifBlank { known?.posterUrl.orEmpty() },
+                    )
+                    if (session.positionMs > 0) {
+                        val historyId = request.subjectId ?: request.streamUrl
+                        if (historyId.isNotBlank()) {
+                            WatchHistory.save(
+                                WatchEntry(
+                                    key = WatchHistory.keyOf(historyId, request.se, request.ep),
+                                    title = request.title,
+                                    subjectId = request.subjectId.orEmpty(),
+                                    resourceId = request.resourceId,
+                                    se = request.se,
+                                    ep = request.ep,
+                                    isSeries = request.isSeries,
+                                    positionMs = session.positionMs,
+                                    durationMs = session.durationMs,
+                                    posterUrl = request.posterUrl,
+                                    streamUrl = request.streamUrl,
+                                    cookie = request.cookie,
+                                ),
+                            )
+                        }
+                    }
+                    push(Route.Player(request))
                 }
-                push(Route.Player(request))
             }
             realtimeBanner = null
+        }
+
+        // Auto-play a handoff addressed to this device once (backend sends autoPlay=true).
+        var lastAutoPlayedSeq by remember { mutableStateOf(0L) }
+        LaunchedEffect(RealtimeHub.lastEvent) {
+            val event = RealtimeHub.lastEvent ?: return@LaunchedEffect
+            if (event.type != RealtimeEvent.Type.Handoff || !event.autoPlay) return@LaunchedEffect
+            if (event.seq <= lastAutoPlayedSeq) return@LaunchedEffect
+            val target = event.session?.deviceId
+            if (target.isNullOrEmpty() || target != SharedBackendClient.currentDevice?.id) return@LaunchedEffect
+            lastAutoPlayedSeq = event.seq
+            playHandoff(event)
         }
 
         val tabIndex = Tabs.indexOfFirst { it::class == current::class }
         // Pushed tab screens need a way back; Search draws its own header.
         val showShellBack = backStack.size > 1 && tabIndex >= 0 && current != Route.Search
 
+        // TV first-run gate: cannot use the app until the TV is linked to an
+        // account. The QR screen adopts the handed-off session and drops
+        // straight into Home, so pairing never depends on visiting Profile.
+        if (tv && !loggedIn) {
+            if (tvPairingOpen) {
+                TvPairingScreen(
+                    onBack = { tvPairingOpen = false },
+                    onPaired = {
+                        loggedIn = SharedBackendClient.isLoggedIn
+                        enterTvHome()
+                    },
+                )
+            } else {
+                TvOnboarding(onConnect = { tvPairingOpen = true })
+            }
+            return@run
+        }
+
         Column(Modifier.fillMaxSize().background(CanvasDark)) {
+            if (tv && tabIndex >= 0) {
+                TvTopBar(
+                    activeIndex = tabIndex,
+                    onSelect = selectTab,
+                    online = RealtimeHub.lastEvent != null,
+                    activeDownloads = DownloadStore.active.size,
+                    onReconnect = reconnectRealtime,
+                )
+            }
             if (showShellBack) {
                 Text(
                     text = "‹ Back",
@@ -261,7 +371,13 @@ fun App() {
                     color = TextSecondary,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = pop)
+                        .then(
+                            if (tv) {
+                                Modifier.tvClickable(focusScale = 1.02f, onClick = pop)
+                            } else {
+                                Modifier.clickable(onClick = pop)
+                            },
+                        )
                         .padding(horizontal = Spacing.lg, vertical = Spacing.md),
                 )
                 HorizontalDivider(color = HairlineDark)
@@ -334,7 +450,9 @@ fun App() {
                 }
             }
             DownloadBanner(onOpenDownloads = openDownloads)
-            if (tabIndex >= 0) {
+            // TV navigation lives at the top of the screen; the phone keeps
+            // the bottom bar + connection strip unchanged.
+            if (tabIndex >= 0 && !tv) {
                 if (loggedIn) {
                     ConnectionIndicator(
                         online = RealtimeHub.lastEvent != null,

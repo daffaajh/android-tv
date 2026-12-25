@@ -67,6 +67,10 @@ import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
 import com.anyfilm.app.theme.Paper
 import com.anyfilm.app.theme.Slate
+import com.anyfilm.app.data.backend.devicePlatform
+import com.anyfilm.app.data.backend.deviceSupportsTv
+import com.anyfilm.app.ui.tv.TvPairingScreen
+import com.anyfilm.app.ui.tv.tvClickable
 import com.anyfilm.app.theme.Spacing
 import com.anyfilm.app.theme.Success
 import com.anyfilm.app.theme.SurfaceDark
@@ -74,6 +78,7 @@ import com.anyfilm.app.theme.TextHeadline
 import com.anyfilm.app.theme.TextSecondary
 import com.anyfilm.app.ui.components.ChoicePill
 import com.anyfilm.app.ui.components.DarkPill
+import com.anyfilm.app.ui.components.PairingDialog
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.formatBytes
 import kotlinx.coroutines.CancellationException
@@ -89,7 +94,7 @@ private const val KEY_PROVIDER = "pref_active_provider"
 private const val CURRENT_APP_VERSION = "1.0.0"
 
 /** Platform string stored for devices registered by this app. */
-private const val DEVICE_PLATFORM = "ios"
+private val DEVICE_PLATFORM: String get() = devicePlatform()
 
 /** APNs token kept by Notifications so it can be re-sent after login. */
 private const val APNS_TOKEN_KEY = "apns_token"
@@ -128,6 +133,8 @@ fun ProfileScreen(
     var loggedIn by remember { mutableStateOf(SharedBackendClient.isLoggedIn) }
     var accountEmail by remember { mutableStateOf(SharedBackendClient.currentUser?.email.orEmpty()) }
     var showAccount by remember { mutableStateOf(false) }
+    var pairingOpen by remember { mutableStateOf(false) }
+    val isTvDevice = remember { deviceSupportsTv() }
 
     LaunchedEffect(Unit) { DownloadStore.load() }
     val entries = DownloadStore.entries
@@ -209,7 +216,7 @@ fun ProfileScreen(
             Spacer(Modifier.width(Spacing.md))
             Column {
                 Text("ANYFILM", style = EditorialType.headlineMd, color = TextHeadline, letterSpacing = 1.sp)
-                Text("Streaming untuk iOS", style = EditorialType.caption, color = TextSecondary)
+                Text("Streaming untuk Android", style = EditorialType.caption, color = TextSecondary)
             }
         }
         HorizontalDivider(color = HairlineDark)
@@ -227,7 +234,7 @@ fun ProfileScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClickLabel = "Buka halaman akun") { showAccount = true }
+                    .tvClickable(focusScale = 1.01f, onClickLabel = "Buka halaman akun") { showAccount = true }
                     .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -243,6 +250,35 @@ fun ProfileScreen(
             }
             HorizontalDivider(color = HairlineDark)
         }
+
+        // ── Pairing TV ─────────────────────────────────────────────────────
+        SmallSectionLabel("Hubungkan TV")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (isTvDevice) "Pairing perangkat ini dengan HP" else "Hubungkan TV dengan akun ini",
+                    style = EditorialType.headlineSm,
+                    color = TextHeadline,
+                )
+                Text(
+                    text = if (isTvDevice) {
+                        "Tampilkan kode/QR lalu scan dari HP yang sudah login."
+                    } else {
+                        "Masukkan kode dari TV atau tampilkan kode/QR untuk dipindai."
+                    },
+                    style = EditorialType.caption,
+                    color = TextSecondary,
+                )
+            }
+            Spacer(Modifier.width(Spacing.sm))
+            DarkPill("Pairing") { pairingOpen = true }
+        }
+        HorizontalDivider(color = HairlineDark)
 
         UpdateNotice()
 
@@ -275,7 +311,7 @@ fun ProfileScreen(
                     style = EditorialType.bodySm,
                     color = TextSecondary,
                     modifier = Modifier
-                        .clickable { WatchHistory.remove(item.key) }
+                        .tvClickable(focusScale = 1.15f) { WatchHistory.remove(item.key) }
                         .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
                 )
             }
@@ -315,7 +351,7 @@ fun ProfileScreen(
                     "tetap memilih sumber otomatis per judul."
             },
         )
-        SettingRow("Pemutar", "AVPlayer")
+        SettingRow("Pemutar", "Media3 ExoPlayer")
         SettingRow("Pindah perangkat", "Perangkat online · dukungan TV")
 
         // ── Info Penyimpanan ───────────────────────────────────────────────
@@ -354,7 +390,7 @@ fun ProfileScreen(
         }
         if (permissionStatus == "Ditolak") {
             Text(
-                text = "Izinkan lewat Pengaturan iOS → AnyFilm → Notifikasi.",
+                text = "Izinkan lewat Pengaturan Android → Aplikasi → AnyFilm → Notifikasi.",
                 style = EditorialType.caption,
                 color = TextSecondary,
                 modifier = Modifier
@@ -367,10 +403,33 @@ fun ProfileScreen(
         // ── Tentang Aplikasi ───────────────────────────────────────────────
         SmallSectionLabel("Tentang Aplikasi")
         SettingRow("Versi", "1.0 · M2")
-        SettingRow("Minimum iOS", "15.0")
+        SettingRow("Minimum Android", "8.0")
         SettingRow("Dibuat dengan", "Compose Multiplatform")
 
         Spacer(Modifier.height(Spacing.huge))
+    }
+
+    if (pairingOpen) {
+        if (isTvDevice) {
+            TvPairingScreen(
+                onBack = { pairingOpen = false },
+                onPaired = {
+                    pairingOpen = false
+                    loggedIn = SharedBackendClient.isLoggedIn
+                    accountEmail = SharedBackendClient.currentUser?.email.orEmpty()
+                },
+            )
+        } else {
+            PairingDialog(
+                isTv = isTvDevice,
+                onDismiss = { pairingOpen = false },
+                onPaired = {
+                    pairingOpen = false
+                    loggedIn = SharedBackendClient.isLoggedIn
+                    accountEmail = SharedBackendClient.currentUser?.email.orEmpty()
+                },
+            )
+        }
     }
 
     if (confirmClearDownloads) {
@@ -398,7 +457,7 @@ fun ProfileScreen(
                     style = EditorialType.button,
                     color = LiveRed,
                     modifier = Modifier
-                        .clickable {
+                        .tvClickable(focusScale = 1.06f) {
                             DownloadStore.active.toList().forEach { it.cancel() }
                             DownloadStore.entries.toList().forEach { DownloadStore.delete(it) }
                             confirmClearDownloads = false
@@ -412,7 +471,7 @@ fun ProfileScreen(
                     style = EditorialType.button,
                     color = TextSecondary,
                     modifier = Modifier
-                        .clickable { confirmClearDownloads = false }
+                        .tvClickable(focusScale = 1.06f) { confirmClearDownloads = false }
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                 )
             },
@@ -741,7 +800,7 @@ private fun AccountScreen(
                 style = EditorialType.bodySm,
                 color = TextSecondary,
                 modifier = Modifier
-                    .clickable(onClick = onBack)
+                    .tvClickable(focusScale = 1.04f, onClick = onBack)
                     .padding(vertical = Spacing.xs),
             )
         }
@@ -767,7 +826,7 @@ private fun AccountScreen(
             AccountTextField(
                 value = deviceName,
                 onValueChange = { deviceName = it },
-                placeholder = "iPhone",
+                placeholder = "Android",
             )
             Spacer(Modifier.height(Spacing.md))
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -776,9 +835,9 @@ private fun AccountScreen(
                         if (!accountBusy) {
                             runAccountAction {
                                 SharedBackendClient.registerDevice(
-                                    deviceName.trim().ifBlank { "iPhone" },
+                                    deviceName.trim().ifBlank { "Android" },
                                     DEVICE_PLATFORM,
-                                    supportsTv = true,
+                                    supportsTv = deviceSupportsTv(),
                                 )
                             }
                         }
@@ -957,7 +1016,7 @@ private fun AccountScreen(
                     style = EditorialType.button,
                     color = LiveRed,
                     modifier = Modifier
-                        .clickable {
+                        .tvClickable(focusScale = 1.06f) {
                             confirmDeleteAccount = false
                             runAccountAction { SharedBackendClient.deleteAccount() }
                         }
@@ -970,7 +1029,7 @@ private fun AccountScreen(
                     style = EditorialType.button,
                     color = TextSecondary,
                     modifier = Modifier
-                        .clickable { confirmDeleteAccount = false }
+                        .tvClickable(focusScale = 1.06f) { confirmDeleteAccount = false }
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                 )
             },
@@ -1063,7 +1122,7 @@ private fun ActionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = enabled, onClick = onClick)
+                .tvClickable(enabled = enabled, focusScale = 1.01f, onClick = onClick)
                 .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1210,7 +1269,7 @@ private fun AccountDeviceRow(
                 style = EditorialType.button,
                 color = LiveRed,
                 modifier = Modifier
-                    .clickable(onClick = onLogout)
+                    .tvClickable(focusScale = 1.08f, onClick = onLogout)
                     .padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
             )
         }

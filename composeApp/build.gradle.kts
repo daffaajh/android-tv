@@ -31,6 +31,7 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
+            implementation(compose.materialIconsExtended)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.ktor.client.core)
@@ -99,13 +100,15 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
             isMinifyEnabled = false
         }
         getByName("release") {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 + resource shrinking matter a lot on cheap TV boxes (weak ARM
+            // CPUs): debug/unminified Compose was pegging the CPU at 80%+.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (releaseSigning != null) signingConfig = releaseSigning
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
         }
     }
 

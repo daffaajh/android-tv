@@ -10,8 +10,8 @@ data class SubtitleCue(
 // Compiled once: these used to be rebuilt for every block/cue while parsing.
 private val BLANK_LINE_RUN = Regex("\n{2,}")
 private val HTML_TAG = Regex("<[^>]+>")
-private val ASS_OVERRIDE_BLOCK = Regex("\\{\\\\[^}]*}")
-private val ASS_BRACE_BLOCK = Regex("\\{[^}]*}")
+private val ASS_OVERRIDE_BLOCK = Regex("\\{\\\\[^}]*\\}")
+private val ASS_BRACE_BLOCK = Regex("\\{[^}]*\\}")
 private val FORCED_LINE_BREAK = Regex("\\\\N", RegexOption.IGNORE_CASE)
 private val HARD_SPACE = Regex("\\\\h", RegexOption.IGNORE_CASE)
 private val HORIZONTAL_SPACE_RUN = Regex("[ \t]+")

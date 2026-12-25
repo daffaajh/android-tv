@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -327,7 +328,7 @@ fun SearchScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onBack)
+                .tvClickable(focusScale = 1.03f, onClick = onBack)
                 .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -365,7 +366,7 @@ fun SearchScreen(
             )
             if (query.isNotEmpty()) {
                 Box(
-                    modifier = Modifier.size(44.dp).clickable { query = "" },
+                    modifier = Modifier.size(44.dp).tvClickable(focusScale = 1.15f) { query = "" },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("✕", style = EditorialType.bodySm, color = TextSecondary)
@@ -423,7 +424,7 @@ fun SearchScreen(
                                     text = topic,
                                     style = EditorialType.bodySm,
                                     color = TextPrimary,
-                                    modifier = Modifier.clickable { query = topic },
+                                    modifier = Modifier.tvClickable(focusScale = 1.08f) { query = topic },
                                 )
                             }
                         }
@@ -568,7 +569,7 @@ private fun SearchHistorySection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onPick(term) }
+                    .tvClickable(focusScale = 1.01f) { onPick(term) }
                     .padding(start = Spacing.lg, end = Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -581,7 +582,7 @@ private fun SearchHistorySection(
                     modifier = Modifier.weight(1f),
                 )
                 Box(
-                    modifier = Modifier.size(36.dp).clickable { onRemove(term) },
+                    modifier = Modifier.size(36.dp).tvClickable(focusScale = 1.15f) { onRemove(term) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("✕", style = EditorialType.caption, color = TextSecondary)
@@ -631,7 +632,7 @@ private fun SearchSuggestionRow(item: Movie, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .tvClickable(focusScale = 1.02f, onClick = onClick)
             .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -659,7 +660,7 @@ private fun SearchResultRow(item: Movie, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .tvClickable(focusScale = 1.01f, onClick = onClick)
             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {

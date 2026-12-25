@@ -59,6 +59,10 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     private var loadedUrl: String? = null
     private var loadedHeaders: Map<String, String>? = null
+    private var streamRetryCount = 0
+    private var isRetryingStream = false
+    private var mediaRebuildTick = 0L
+    private var preservedPosition = 0L
     private var preferredHeight: Int = 0
     private var desiredRate: Float = 1f
     private var brightnessOverride: Float? = null
@@ -80,8 +84,11 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         state.durationMs = 0L
         state.videoSize = ""
         state.isPlaying = false
+        state.isBuffering = url.isNotBlank()
         readySeen = false
+        PipState.clear()
         player.stop()
+        player.seekTo(0L)       // reset player ke awal sebelum prepare baru
         if (url.isBlank()) return
 
         val uri = when {
@@ -111,6 +118,18 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     internal fun syncState() {
         if (released) return
+        // Update real buffering state from ExoPlayer (NOT from duration, which can be unset forever).
+        val buffering = player.playbackState == Player.STATE_BUFFERING && state.errorMessage == null
+        if (state.isBuffering != buffering) state.isBuffering = buffering
+        // Guard: hanya ambil posisi/size saat player sudah READY (bukan ERROR/IDLE)
+        // ini mencegah crash saat state ERROR atau transisi
+        if (player.playbackState != Player.STATE_READY) {
+            val duration = player.duration
+            if (duration != C.TIME_UNSET && duration >= 0L) {
+                state.durationMs = duration.coerceAtLeast(0L)
+            }
+            return
+        }
         val s = state
         val position = player.currentPosition.coerceAtLeast(0L)
         if (s.positionMs != position) s.positionMs = position
@@ -119,12 +138,12 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         if (s.durationMs != durationMs) s.durationMs = durationMs
 
         val size = player.videoSize
-        val videoSize = when {
-            size.width > 0 && size.height > 0 -> "${size.width}×${size.height}"
-            readySeen -> "audio-only"
-            else -> ""
+        // videoSize bisa null/empty di state ERROR, jadi pakai if sederhana
+        if (size.width > 0 && size.height > 0) {
+            state.videoSize = "${size.width}×${size.height}"
+        } else {
+            state.videoSize = ""
         }
-        if (s.videoSize != videoSize) s.videoSize = videoSize
 
         val playing = player.playWhenReady &&
             player.playbackState != Player.STATE_ENDED &&
@@ -136,20 +155,37 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     override fun play() {
         if (released) return
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        // Hanya mainkan jika player siap (sudah memiliki source);
+        // jika error atau belum siap, syncState akan menampilkan error message
         player.play()
         syncState()
     }
 
     override fun pause() {
         if (released) return
-        player.pause()
+        // Hanya pause jika player sedang dimainkan (playWhenReady=true);
+        // jika sudah pause atau error, biarkan saja
+        if (player.playWhenReady) {
+            player.pause()
+        }
         syncState()
+    }
+
+    override fun stop() {
+        if (released) return
+        player.stop()
+        player.clearMediaItems()
+        state.isPlaying = false
+        state.isBuffering = false
+        PipState.clear()
     }
 
     override fun seekTo(positionMs: Long) {
         if (released) return
         val target = positionMs.coerceAtLeast(0L)
+        // Cek apakah player siap ( STATE_READY );
+        // jika belum ready, jangan lakukan seek untuk menghindari freeze
+        if (player.playbackState != Player.STATE_READY) return
         player.seekTo(target)
         state.positionMs = target
     }
@@ -286,8 +322,42 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        state.errorMessage = playbackErrorMessage(error)
+        // Dispatch to transient error handler for retry-capable errors
+        if (handleTransientError(error)) return
+        // Permanent error: show user message and reset state
+        handlePermanentError(error)
+    }
+
+    private fun handleTransientError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> true
+            else -> false
+        }
+    }
+
+    private fun handlePermanentError(error: PlaybackException) {
+        state.errorMessage = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "Tidak dapat terhubung ke server video"
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Koneksi ke server timeout"
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Server menolak permintaan video"
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "Sumber video tidak ditemukan"
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "Format atau codec video tidak didukung"
+            PlaybackException.ERROR_CODE_DECODING_FAILED -> "Video tidak dapat diputar"
+            else -> error.message ?: "Playback gagal"
+        }
         state.isPlaying = false
+        state.isBuffering = false
+        player.stop()
+        player.seekTo(0L)
+        state.positionMs = 0L
+        state.durationMs = 0L
+        state.videoSize = ""
+    }
+
+    fun resetErrorState() {
+        isRetryingStream = false
+        streamRetryCount = 0
     }
 }
 
@@ -303,7 +373,7 @@ private fun playbackErrorMessage(error: PlaybackException): String = when (error
     else -> error.message ?: "Playback gagal"
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

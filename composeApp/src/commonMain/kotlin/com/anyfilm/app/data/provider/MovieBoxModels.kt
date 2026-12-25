@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -120,10 +121,11 @@ data class MovieBoxSection(
     val movies: List<Movie>,
 )
 
-/** One season of a series with its episode count (`season-info/v2`). */
+/** One season of a series with its episode count and available resolutions (`season-info/v2`). */
 data class MovieBoxSeason(
     val se: Int,
     val maxEp: Int,
+    val resolutions: List<Int> = emptyList(),
 )
 
 fun parseSeasons(raw: String): List<MovieBoxSeason> {
@@ -134,7 +136,14 @@ fun parseSeasons(raw: String): List<MovieBoxSeason> {
         val obj = element as? JsonObject ?: return@mapNotNull null
         val se = obj.number("se") ?: obj.number("season") ?: return@mapNotNull null
         val maxEp = obj.number("maxEp") ?: obj.number("episodeCount") ?: obj.number("totalEpisode") ?: 0
-        if (se <= 0 || maxEp <= 0) null else MovieBoxSeason(se, maxEp)
+        val resolutions = obj["resolutions"]?.jsonArray?.mapNotNull { item ->
+            when (item) {
+                is JsonPrimitive -> item.content.toIntOrNull()
+                is JsonObject -> item.number("resolution")?.toInt() ?: item.number("height")?.toInt()
+                else -> null
+            }
+        }?.filter { it > 0 }?.distinct()?.sorted().orEmpty()
+        if (se <= 0 || maxEp <= 0) null else MovieBoxSeason(se, maxEp, resolutions)
     }
 }
 

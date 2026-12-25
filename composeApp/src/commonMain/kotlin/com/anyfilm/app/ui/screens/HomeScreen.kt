@@ -67,15 +67,17 @@ import com.anyfilm.app.ui.components.PlayMark
 import com.anyfilm.app.ui.components.PosterCard
 import com.anyfilm.app.ui.components.SectionEyebrow
 import com.anyfilm.app.ui.components.TrendingStrip
+import com.anyfilm.app.ui.tv.TvHomeContent
+import com.anyfilm.app.ui.tv.isTvUi
 import kotlinx.coroutines.CancellationException
 
 /** Tabs on the MovieBox BFF: 2 = film, 5 = serial, 8 = anime, 29 = Indonesia. */
 private val HomeTabs = listOf(2, 5, 8, 29)
 
-/** One block of the home feed below the hero. */
-private enum class HomeBlockKind { Rail, Ranked, Episodes }
+/** One block of the home feed below the hero. Shared by the phone and TV layouts. */
+internal enum class HomeBlockKind { Rail, Ranked, Episodes }
 
-private data class HomeBlock(
+internal data class HomeBlock(
     val key: String,
     val title: String,
     val movies: List<Movie>,
@@ -88,8 +90,76 @@ private data class HomeBlock(
 }
 
 /** Stable partition: the active provider's blocks lead, everyone else keeps their order. */
-private fun List<HomeBlock>.prioritized(provider: Provider?): List<HomeBlock> =
+internal fun List<HomeBlock>.prioritized(provider: Provider?): List<HomeBlock> =
     if (provider == null) this else sortedWith(compareBy { if (it.provider == provider) 0 else 1 })
+
+/**
+ * Builds the feed rows below the hero: MovieBox sections (one ranked column),
+ * the latest AniFam episodes, two AniFam rails and the Internet Archive rail.
+ * Pure function so both the phone column and the TV lazy list derive the same
+ * blocks (the TV side memoises the result with `remember`).
+ */
+internal fun homeBlocks(
+    sections: List<MovieBoxSection>,
+    aniFamSections: List<MovieBoxSection>,
+    archive: List<Movie>,
+    hero: Movie?,
+): List<HomeBlock> {
+    val latestEpisodes = aniFamSections.firstOrNull {
+        it.title.contains("latest", ignoreCase = true) ||
+            it.title.contains("episode", ignoreCase = true)
+    }
+    return buildList {
+        sections.take(9).forEachIndexed { index, section ->
+            add(
+                HomeBlock(
+                    key = "moviebox:${section.title}",
+                    title = section.title,
+                    movies = section.movies,
+                    // Editorial break: one section becomes a ranked column.
+                    kind = if (index == 1) HomeBlockKind.Ranked else HomeBlockKind.Rail,
+                ),
+            )
+        }
+        if (latestEpisodes != null) {
+            val episodes = latestEpisodes.movies
+                .filterNot { it.sameAs(hero) }
+                .take(6)
+            if (episodes.isNotEmpty()) {
+                add(
+                    HomeBlock(
+                        key = "anifam:episodes",
+                        title = "Episode terbaru · AniFam",
+                        movies = episodes,
+                        kind = HomeBlockKind.Episodes,
+                    ),
+                )
+            }
+        }
+        aniFamSections
+            .filterNot { it.title == latestEpisodes?.title }
+            .take(2)
+            .forEach { section ->
+                add(
+                    HomeBlock(
+                        key = "anifam:${section.title}",
+                        title = "AniFam · ${section.title}",
+                        movies = section.movies,
+                    ),
+                )
+            }
+        if (archive.isNotEmpty()) {
+            add(
+                HomeBlock(
+                    key = "archive",
+                    title = "Internet Archive",
+                    movies = archive,
+                    railLimit = 20,
+                ),
+            )
+        }
+    }
+}
 
 private fun Set<String>.toggle(key: String): Set<String> =
     if (key in this) this - key else this + key
@@ -182,6 +252,30 @@ fun HomeScreen(
         refreshing = false
     }
 
+    if (isTvUi()) {
+        // TV: one LazyColumn of sections with horizontal LazyRows inside, no
+        // nested vertical scrollables, no pull-to-refresh and no animation loops.
+        TvHomeContent(
+            archive = archive,
+            sections = sections,
+            aniFamSections = aniFamSections,
+            loading = loading,
+            error = error,
+            archiveError = archiveError,
+            movieBoxError = movieBoxError,
+            aniFamError = aniFamError,
+            preferredProvider = preferredProvider,
+            history = WatchHistory.entries,
+            expandedBlocks = expandedBlocks,
+            onToggleExpanded = { key -> expandedBlocks = expandedBlocks.toggle(key) },
+            onOpen = onOpen,
+            onResume = onResume,
+            onReload = { reload++ },
+            modifier = modifier,
+        )
+        return
+    }
+
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { if (!loading && !refreshing) reload++ },
@@ -223,10 +317,6 @@ fun HomeScreen(
                     val hero = sections.firstOrNull()?.movies?.firstOrNull()
                         ?: aniFamSections.firstOrNull()?.movies?.firstOrNull()
                         ?: archive.firstOrNull()
-                    val latestEpisodes = aniFamSections.firstOrNull {
-                        it.title.contains("latest", ignoreCase = true) ||
-                            it.title.contains("episode", ignoreCase = true)
-                    }
                     val notices = listOfNotNull(
                         archiveError?.let { "Internet Archive gagal dimuat" },
                         movieBoxError?.let {
@@ -256,56 +346,8 @@ fun HomeScreen(
                     if (hero == null && sections.isEmpty() && aniFamSections.isEmpty() && archive.isEmpty()) {
                         HomeEmptyState(onRetry = { reload++ })
                     } else {
-                        val blocks = buildList {
-                            sections.take(9).forEachIndexed { index, section ->
-                                add(
-                                    HomeBlock(
-                                        key = "moviebox:${section.title}",
-                                        title = section.title,
-                                        movies = section.movies,
-                                        // Editorial break: one section becomes a ranked column.
-                                        kind = if (index == 1) HomeBlockKind.Ranked else HomeBlockKind.Rail,
-                                    ),
-                                )
-                            }
-                            if (latestEpisodes != null) {
-                                val episodes = latestEpisodes.movies
-                                    .filterNot { it.sameAs(hero) }
-                                    .take(6)
-                                if (episodes.isNotEmpty()) {
-                                    add(
-                                        HomeBlock(
-                                            key = "anifam:episodes",
-                                            title = "Episode terbaru · AniFam",
-                                            movies = episodes,
-                                            kind = HomeBlockKind.Episodes,
-                                        ),
-                                    )
-                                }
-                            }
-                            aniFamSections
-                                .filterNot { it.title == latestEpisodes?.title }
-                                .take(2)
-                                .forEach { section ->
-                                    add(
-                                        HomeBlock(
-                                            key = "anifam:${section.title}",
-                                            title = "AniFam · ${section.title}",
-                                            movies = section.movies,
-                                        ),
-                                    )
-                                }
-                            if (archive.isNotEmpty()) {
-                                add(
-                                    HomeBlock(
-                                        key = "archive",
-                                        title = "Internet Archive",
-                                        movies = archive,
-                                        railLimit = 20,
-                                    ),
-                                )
-                            }
-                        }.prioritized(preferredProvider)
+                        val blocks = homeBlocks(sections, aniFamSections, archive, hero)
+                            .prioritized(preferredProvider)
 
                         blocks.forEach { block ->
                             when (block.kind) {

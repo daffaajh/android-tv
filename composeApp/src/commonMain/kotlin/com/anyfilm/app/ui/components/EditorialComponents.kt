@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,8 @@ import com.anyfilm.app.theme.SurfaceHigher
 import com.anyfilm.app.theme.TextHeadline
 import com.anyfilm.app.theme.TextPrimary
 import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.ui.tv.tvClickable
+import com.anyfilm.app.ui.tv.tvSelectable
 
 // ── Shared measures ─────────────────────────────────────────────────────
 
@@ -230,12 +233,11 @@ private fun PillTouchBox(
     Box(
         modifier = modifier
             .sizeIn(minWidth = MinTouchTarget, minHeight = MinTouchTarget)
-            .clip(PillShape)
             .then(
                 if (selected == null) {
-                    Modifier.clickable(onClick = onClick)
+                    Modifier.tvClickable(shape = PillShape, focusScale = 1.06f, onClick = onClick)
                 } else {
-                    Modifier.selectable(selected = selected, onClick = onClick)
+                    Modifier.tvSelectable(selected = selected, shape = PillShape, focusScale = 1.06f, onClick = onClick)
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -364,7 +366,7 @@ fun MediaThumb(
 
 @Composable
 fun LeadStory(title: String, meta: String, modifier: Modifier = Modifier, imageUrl: String? = null, onClick: () -> Unit = {}) {
-    Column(modifier.clickable(onClick = onClick)) {
+    Column(modifier.tvClickable(shape = RoundedCornerShape(12.dp), focusScale = 1.02f, onClick = onClick)) {
         // Article imagery stays square-cornered.
         MediaThumb(Modifier.fillMaxWidth(), shape = RectangleShape, imageUrl = imageUrl)
         Spacer(Modifier.height(Spacing.md))
@@ -388,7 +390,7 @@ fun HeroStory(
     posterUrl: String? = null,
     onClick: () -> Unit = {},
 ) {
-    Column(modifier.clickable(onClick = onClick)) {
+    Column(modifier.tvClickable(shape = RoundedCornerShape(12.dp), focusScale = 1.02f, onClick = onClick)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -547,7 +549,13 @@ fun PosterCard(
     cardWidth: Dp = PosterCardWidth,
     titleMaxLines: Int = 2,
 ) {
-    Column(modifier.width(cardWidth).clickable(onClick = onClick)) {
+    Column(
+        modifier.width(cardWidth).tvClickable(
+            shape = RoundedCornerShape(10.dp),
+            focusScale = 1.06f,
+            onClick = onClick,
+        ),
+    ) {
         PosterArtwork(
             modifier = Modifier
                 .fillMaxWidth()
@@ -595,7 +603,7 @@ fun MostPopularRow(rank: Int, title: String, meta: String, modifier: Modifier = 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .tvClickable(shape = RoundedCornerShape(8.dp), focusScale = 1.01f, onClick = onClick)
                 .padding(vertical = Spacing.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {

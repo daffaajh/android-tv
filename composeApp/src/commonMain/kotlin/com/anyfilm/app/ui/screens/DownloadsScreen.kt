@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -390,7 +391,7 @@ fun DownloadsScreen(
                     style = EditorialType.button,
                     color = LiveRed,
                     modifier = Modifier
-                        .clickable {
+                        .tvClickable(focusScale = 1.08f) {
                             DownloadStore.delete(target)
                             deleteTarget = null
                         }
@@ -403,7 +404,7 @@ fun DownloadsScreen(
                     style = EditorialType.button,
                     color = TextSecondary,
                     modifier = Modifier
-                        .clickable { deleteTarget = null }
+                        .tvClickable(focusScale = 1.08f) { deleteTarget = null }
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                 )
             },
@@ -609,7 +610,7 @@ private fun LibraryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .then(if (onOpen != null) Modifier.tvClickable(focusScale = 1.01f, onClick = onOpen) else Modifier)
             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -654,7 +655,7 @@ private fun LibraryRow(
                 style = EditorialType.caption,
                 color = if (removing) Slate else TextSecondary,
                 modifier = Modifier
-                    .clickable(enabled = !removing, onClick = onRemove)
+                    .tvClickable(enabled = !removing, focusScale = 1.08f, onClick = onRemove)
                     .padding(vertical = Spacing.xs, horizontal = Spacing.xs),
             )
         }
@@ -727,7 +728,7 @@ private fun NotificationRow(
                 style = EditorialType.caption,
                 color = if (read) Slate else TextPrimary,
                 modifier = Modifier
-                    .then(if (read) Modifier else Modifier.clickable(onClick = onMarkRead))
+                    .then(if (read) Modifier else Modifier.tvClickable(focusScale = 1.08f, onClick = onMarkRead))
                     .padding(vertical = Spacing.xs, horizontal = Spacing.xs),
             )
         }
@@ -831,7 +832,7 @@ private fun DownloadGroupHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .tvClickable(focusScale = 1.01f, onClick = onToggle)
             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -908,7 +909,7 @@ private fun DownloadedRow(
                 style = EditorialType.caption,
                 color = if (copied) TextPrimary else TextSecondary,
                 modifier = Modifier
-                    .clickable(onClick = onCopyPath)
+                    .tvClickable(focusScale = 1.1f, onClick = onCopyPath)
                     .padding(vertical = Spacing.xs, horizontal = Spacing.xs),
             )
             Text(
@@ -916,7 +917,7 @@ private fun DownloadedRow(
                 style = EditorialType.caption,
                 color = TextSecondary,
                 modifier = Modifier
-                    .clickable(onClick = onDelete)
+                    .tvClickable(focusScale = 1.1f, onClick = onDelete)
                     .padding(vertical = Spacing.xs, horizontal = Spacing.xs),
             )
         }
@@ -955,7 +956,7 @@ private fun ActiveDownloadRow(
                 style = EditorialType.bodySm,
                 color = TextSecondary,
                 modifier = Modifier
-                    .clickable { job.cancel() }
+                    .tvClickable(focusScale = 1.08f) { job.cancel() }
                     .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
             )
         }
@@ -975,7 +976,7 @@ private fun ActiveDownloadRow(
                 style = EditorialType.caption,
                 color = if (copied) TextPrimary else TextSecondary,
                 modifier = Modifier
-                    .clickable(onClick = onCopyPath)
+                    .tvClickable(focusScale = 1.1f, onClick = onCopyPath)
                     .padding(vertical = Spacing.xs, horizontal = Spacing.xs),
             )
         }

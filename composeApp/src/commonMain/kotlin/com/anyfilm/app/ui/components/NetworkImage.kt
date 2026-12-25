@@ -13,7 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.anyfilm.app.data.ArchiveApi
+import com.anyfilm.app.data.backend.deviceSupportsTv
 import com.anyfilm.app.theme.SurfaceHigher
+import com.anyfilm.app.ui.tv.isTvUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -82,6 +84,10 @@ private fun cachePut(url: String, bitmap: ImageBitmap) {
     }
 }
 
+// TVs render posters in compact cards (and from across the room) with a weak
+// CPU: decoding 1280px artwork is pure waste there. Cap TV artwork hard.
+private const val TV_IMAGE_MAX_DIMENSION = 480
+
 @Composable
 fun NetworkImage(
     url: String,
@@ -90,8 +96,10 @@ fun NetworkImage(
     contentScale: ContentScale = ContentScale.Crop,
     maxDimension: Int = MAX_IMAGE_DIMENSION,
 ) {
+    val tv = isTvUi() || remember { deviceSupportsTv() }
+    val effectiveMax = if (tv && maxDimension > TV_IMAGE_MAX_DIMENSION) TV_IMAGE_MAX_DIMENSION else maxDimension
     var bitmap by remember(url) { mutableStateOf(cacheGet(url)) }
-    LaunchedEffect(url, maxDimension) {
+    LaunchedEffect(url, effectiveMax) {
         cacheGet(url)?.let {
             bitmap = it
             return@LaunchedEffect
@@ -99,7 +107,7 @@ fun NetworkImage(
         // Fetch + decode off the main thread, with bounded concurrency.
         val decoded = withContext(Dispatchers.Default) {
             decodeGate.withPermit {
-                runCatching { decodeImage(ArchiveApi.imageBytes(url), maxDimension) }.getOrNull()
+                runCatching { decodeImage(ArchiveApi.imageBytes(url), effectiveMax) }.getOrNull()
             }
         } ?: return@LaunchedEffect
         // Another request may have filled the cache while this one decoded.
