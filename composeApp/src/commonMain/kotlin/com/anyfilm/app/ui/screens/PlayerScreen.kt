@@ -193,6 +193,7 @@ fun PlayerScreen(
     var episodeNumbers by remember(request) { mutableStateOf(request.episodeNumbers) }
     var seasonResolutions by remember(request) { mutableStateOf<List<Int>>(emptyList()) }
     var autoNext by remember(request) { mutableStateOf(true) }
+    var autoAdvanceArmed by remember(request) { mutableStateOf(true) }
 
     // --- Pairing TV State ---
     val isTvDevice = remember { deviceSupportsTv() }
@@ -351,7 +352,7 @@ fun PlayerScreen(
         resolving = true
         status = "Memuat stream…"
         loadError = null
-        runCatching {
+        runCatchingCancellable {
             val client = SharedMovieBoxClient
             var rid = activeResourceId
             var ex: MovieBoxDetailExtras? = null
@@ -363,7 +364,7 @@ fun PlayerScreen(
             if (rid == null) {
                 loadError = "Resource tidak ditemukan untuk judul ini."
                 status = null
-                return@runCatching
+                return@runCatchingCancellable
             }
             // Mobile → TV BFF → web → resource mirrors, invariant regardless of
             // which contract finally yields a playable H.264 MP4.
@@ -390,7 +391,7 @@ fun PlayerScreen(
                 // Cap adaptive (HLS) playback to the Auto network budget.
                 controller.setPreferredResolution(if (autoQuality) (if (cellular) 480 else 720) else chosen.resolution)
                 if (chosen.isAdaptive) {
-                    val playlist = runCatching {
+                    val playlist = runCatchingCancellable {
                         client.fetchText(
                             chosen.url,
                             mediaHeaders(chosen.signCookie.ifBlank { request.cookie }, chosen.url),
@@ -424,9 +425,9 @@ fun PlayerScreen(
                 .take(4)
             dubTargets.forEach { dub ->
                 val key = "${dub.subjectId}:$currentSe:$currentEp"
-                val found = subtitleCache[key] ?: runCatching {
+                val found = subtitleCache[key] ?: runCatchingCancellable {
                     val de = client.detailExtras(dub.subjectId)
-                    val dRid = de.resourceId ?: return@runCatching emptyList()
+                    val dRid = de.resourceId ?: return@runCatchingCancellable emptyList()
                     val dRaw = client.playInfo(dub.subjectId, dRid, se = currentSe, ep = currentEp)
                     val dInfo = parsePlayInfo(dRaw)
                     val dStreamId = dInfo?.streams?.firstOrNull()?.streamKey
@@ -444,7 +445,7 @@ fun PlayerScreen(
             // Nothing found: try the public web contract's captions as a last resort.
             if (merged.isEmpty()) {
                 val webKey = "web:$subjectId:$se:$ep"
-                val webCaptions = subtitleCache[webKey] ?: runCatching {
+                val webCaptions = subtitleCache[webKey] ?: runCatchingCancellable {
                     SharedMovieBoxWebClient.resolvePlay(
                         subjectId = subjectId,
                         title = request.title,
@@ -532,7 +533,7 @@ fun PlayerScreen(
     LaunchedEffect(selectedSubtitle) {
         val sub = selectedSubtitle ?: return@LaunchedEffect
         cues = emptyList()
-        val raw = runCatching {
+        val raw = runCatchingCancellable {
             SharedMovieBoxClient.fetchText(sub.url, mediaHeaders(streamCookie, sub.url))
         }.getOrNull()
         cues = raw?.let { parseSubtitleCues(it) } ?: emptyList()
@@ -560,11 +561,12 @@ fun PlayerScreen(
 
     // Switching quality (or resuming from history) needs a seek once the item exists.
     LaunchedEffect(streamUrl) {
+        if (streamUrl.isBlank()) return@LaunchedEffect
         val resumeAt = pendingSeekMs
         if (resumeAt > 0) {
-            pendingSeekMs = 0
             delay(1000) // let the new AVPlayer item become ready before seeking
             controller.seekTo(resumeAt)
+            if (pendingSeekMs == resumeAt) pendingSeekMs = 0
         }
     }
 
@@ -591,22 +593,32 @@ fun PlayerScreen(
 
     fun goToEpisode(target: Int) {
         if (target == currentEp) return
+        val aniFamEpisodeId = if (request.provider == Provider.AniFam) {
+            request.aniFamEpisodeIds[target] ?: return
+        } else {
+            null
+        }
         autoNext = false
+        autoAdvanceArmed = false
         currentEp = target
-        if (request.provider == Provider.AniFam) {
-            val episodeId = request.aniFamEpisodeIds[target] ?: return
+        if (request.provider == Provider.AniFam && aniFamEpisodeId != null) {
             scope.launch {
-                runCatching {
-                    val play = SharedAniFamClient.play(episodeId, request.aniFamTrack)
+                try {
+                    val play = SharedAniFamClient.play(aniFamEpisodeId, request.aniFamTrack)
                         ?: error("Stream tidak tersedia untuk E$target")
                     val source = play.sources.firstOrNull { it.url.isNotBlank() }
                         ?: error("Server tidak memberi stream")
+                    if (currentEp != target) return@launch
                     streamUrl = source.url
                     streamCookie = source.headers.entries.joinToString("; ") { "${it.key}=${it.value}" }
                     subtitles = source.subtitles.map { MovieBoxSubtitle(lanName = it.label, url = it.url) }
                     selectedSubtitle = null
                     cues = emptyList()
-                }.onFailure { loadError = it.message ?: "Gagal memuat episode" }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    if (currentEp == target) loadError = e.message ?: "Gagal memuat episode"
+                }
             }
         }
     }
@@ -699,9 +711,15 @@ fun PlayerScreen(
     LaunchedEffect(controller) {
         snapshotFlow { controller.state.positionMs to controller.state.durationMs }
             .collect { (position, duration) ->
-                if (!autoNext || duration <= 0) return@collect
+                if (duration <= 0) return@collect
+                if (position < duration - 3_000) {
+                    autoAdvanceArmed = true
+                    return@collect
+                }
+                if (!autoNext || !autoAdvanceArmed) return@collect
                 if (position >= duration - 2_000) {
                     val next = episodeNumbers.filter { it > currentEp }.minOrNull() ?: return@collect
+                    autoAdvanceArmed = false
                     goToEpisode(next)
                 }
             }
@@ -810,7 +828,7 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(request) {
         onDispose {
             // Only release a session this screen owns: after a 409 the stream
             // belongs to another device and must not be stopped from here.
@@ -2147,6 +2165,15 @@ private fun friendlyHandoffError(message: String?): String {
 private fun logBackendFailure(action: String, error: Throwable) {
     println("AnyFilm backend $action gagal: ${error.message}")
 }
+
+private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
+    }
 
 private fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)

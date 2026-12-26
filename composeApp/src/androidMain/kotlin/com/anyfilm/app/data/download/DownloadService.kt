@@ -88,6 +88,13 @@ class DownloadService : Service() {
             )
         }.onFailure { Log.w(TAG, "startForeground failed: ${it.message}") }
 
+        // Defence in depth: the service is not exported, but only https URLs
+        // may ever carry provider headers to the network.
+        if (!isHttpsUrl(url)) {
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
+
         // A pause/cancel can arrive before this start request reaches the
         // service (startForegroundService is asynchronous). This stale start
         // must not download anything; a later resume sends its own start
@@ -154,6 +161,7 @@ class DownloadService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(openAppPendingIntent(this))
             .build()
 
@@ -165,6 +173,12 @@ class DownloadService : Service() {
             val fileName = DownloadStore.fileNameForBackgroundJob(jobId)
             if (fileName == null) {
                 attempt.emit { PlatformTransferEvents.failed(jobId, "Job unduhan tidak aktif") }
+                return
+            }
+            // The file name comes from persisted job state; never let it escape
+            // the private documents directory.
+            if (!isSafeDocumentName(fileName)) {
+                attempt.emit { PlatformTransferEvents.failed(jobId, "Nama berkas unduhan tidak valid") }
                 return
             }
             val docs = File(PlatformFiles.documentsDir())

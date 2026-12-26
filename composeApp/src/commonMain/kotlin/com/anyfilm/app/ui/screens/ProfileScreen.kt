@@ -732,9 +732,8 @@ private fun AccountScreen(
         } catch (error: Exception) {
             devicesError = error.message ?: ""
             updateBackendStatus(error)
-        } finally {
-            devicesLoading = false
         }
+        devicesLoading = false
     }
     LaunchedEffect(Unit) {
         while (true) {

@@ -425,7 +425,7 @@ private fun RailSection(
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
             contentPadding = PaddingValues(horizontal = Spacing.lg),
         ) {
-            items(railItems.take(railLimit), key = { "${it.provider}-${it.id}" }) { item ->
+            items(railItems.take(railLimit)) { item ->
                 PosterCard(
                     title = item.title,
                     meta = item.year ?: providerLabel(item.provider),

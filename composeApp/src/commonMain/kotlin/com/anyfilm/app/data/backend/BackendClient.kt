@@ -98,7 +98,14 @@ class BackendClient {
             ?: DEFAULT_BASE_URL
         set(value) {
             val clean = value.trim().trimEnd('/')
-            if (clean.isEmpty()) AppStorage.remove(KEY_BASE_URL) else AppStorage.putString(KEY_BASE_URL, clean)
+            when {
+                clean.isEmpty() -> AppStorage.remove(KEY_BASE_URL)
+                // Never persist a cleartext/unknown scheme: bearer tokens and the
+                // realtime socket ride on this URL (HTTPS/WSS only).
+                clean.startsWith("https://", ignoreCase = true) && clean.length > "https://".length ->
+                    AppStorage.putString(KEY_BASE_URL, clean)
+                else -> AppStorage.remove(KEY_BASE_URL)
+            }
         }
 
     val isLoggedIn: Boolean get() = user != null && !accessToken.isNullOrBlank()

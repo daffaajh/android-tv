@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Release network policy: TLS only, system trust anchors only.
+  - Cleartext HTTP (API, media, downloads, WebSocket) is refused, including
+    when backend_url is overridden to an http:// address.
+  - User-installed CAs are not trusted, so a rogue profile CA cannot MITM
+    API traffic or bearer tokens.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

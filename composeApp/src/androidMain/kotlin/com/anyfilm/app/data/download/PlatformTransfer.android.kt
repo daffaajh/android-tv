@@ -14,7 +14,9 @@ actual object PlatformTransfer {
     private const val TAG = "PlatformTransfer"
 
     actual fun enqueue(jobId: String, url: String, headers: Map<String, String>): Boolean {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        // HTTPS only: request headers (provider cookies / tokens) must never be
+        // sent over cleartext, matching the app's network security config.
+        if (!isHttpsUrl(url)) return false
         val app = AnyFilmApp.appOrNull ?: return false
         return try {
             val intent = Intent(app, DownloadService::class.java).apply {

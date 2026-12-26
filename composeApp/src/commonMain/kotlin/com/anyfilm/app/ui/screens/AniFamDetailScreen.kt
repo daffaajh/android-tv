@@ -143,7 +143,7 @@ fun AniFamDetailScreen(
         playError = null
         info = null
         episodes = emptyList()
-        runCatching {
+        try {
             val id = activeMovie.id.toIntOrNull() ?: error("ID AniFam tidak valid")
             val detail = SharedAniFamClient.detail(id) ?: error("Detail AniFam tidak ditemukan")
             val list = SharedAniFamClient.episodes(id).sortedBy { it.number }
@@ -153,7 +153,11 @@ fun AniFamDetailScreen(
             // Keep the remembered track only while the title still provides it.
             if (track == "dub" && detail.dubCount == 0) selectTrack("sub")
             if (track == "sub" && detail.subCount == 0 && detail.dubCount > 0) selectTrack("dub")
-        }.onFailure { error = it.message ?: "Network error" }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            error = e.message ?: "Network error"
+        }
         loading = false
     }
 
@@ -223,12 +227,12 @@ fun AniFamDetailScreen(
         scope.launch {
             busyEpisode = episode.number
             playError = null
-            runCatching {
+            try {
                 val play = SharedAniFamClient.play(episode.id, useTrack)
                     ?: error("Stream tidak tersedia untuk E${episode.number}")
                 val source = play.sources.firstOrNull { it.url.isNotBlank() }
                     ?: error("Server tidak memberi stream")
-                if (activeMovie.id != targetMovie.id) return@launch
+                if (activeMovie.id != targetMovie.id || busyEpisode != episode.number) return@launch
                 onPlay(
                     PlaybackRequest(
                         title = "${targetMovie.title} · E${episode.number}",
@@ -248,8 +252,13 @@ fun AniFamDetailScreen(
                         aniFamTrack = useTrack,
                     ),
                 )
-            }.onFailure { playError = it.message ?: "Gagal memutar episode" }
-            busyEpisode = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (busyEpisode == episode.number) playError = e.message ?: "Gagal memutar episode"
+            } finally {
+                if (busyEpisode == episode.number) busyEpisode = null
+            }
         }
     }
 

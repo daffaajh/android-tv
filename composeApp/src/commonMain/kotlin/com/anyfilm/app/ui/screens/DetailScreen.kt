@@ -178,13 +178,14 @@ fun DetailScreen(
 
                 if (rid != null && tv) {
                     val parsed = runCatching { parseSeasons(client.seasonInfo(activeSubjectId)) }
+                        .onFailure { if (it is CancellationException) throw it }
                         .getOrDefault(emptyList())
                     val fallbackEp = ex.resources.firstOrNull { it.resourceId == rid }?.totalEpisode
                         ?: ex.seNum
                     seasons = parsed.ifEmpty {
                         if (fallbackEp > 0) listOf(MovieBoxSeason(1, fallbackEp)) else emptyList()
                     }
-                    if (seasons.none { it.se == activeSeason }) activeSeason = 1
+                    if (seasons.none { it.se == activeSeason }) activeSeason = seasons.firstOrNull()?.se ?: 1
                     if (episodeCountFor(seasons, activeSeason) < selectedEpisode) selectedEpisode = 1
                 } else {
                     seasons = emptyList()
@@ -201,13 +202,20 @@ fun DetailScreen(
                     streamUrl = playStreams.firstOrNull()?.url,
                     sizeHint = playStreams.firstOrNull()?.resolutions,
                 )
-            }.onSuccess { detail = it }.onFailure { error = it.message ?: "Network error" }
+            }.onSuccess { detail = it }.onFailure {
+                if (it is CancellationException) throw it
+                error = it.message ?: "Network error"
+            }
         } else {
             runCatching { ArchiveApi.detail(movie.id) }
                 .onSuccess { detail = it }
-                .onFailure { error = it.message ?: "Network error" }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    error = it.message ?: "Network error"
+                }
             runCatching { ArchiveApi.home() }
                 .onSuccess { list -> related = list.filter { it.id != movie.id }.take(6) }
+                .onFailure { if (it is CancellationException) throw it }
         }
         loading = false
     }
@@ -249,7 +257,7 @@ fun DetailScreen(
         dubs = dubChoices,
         cookie = cookie,
         posterUrl = movie.posterUrl,
-        episodeNumbers = (1..episodeCountFor(seasons, activeSeason)).toList(),
+        episodeNumbers = (1..episodeCountFor(seasons, se)).toList(),
     )
 
     /**
@@ -291,48 +299,66 @@ fun DetailScreen(
         scope.launch {
             resolvingDownload = true
             playError = null
-            freeSpaceBytes = PlatformFiles.freeSpace()
-            if (downloadSeasons.isEmpty() && isSeries) {
-                downloadSeasons = runCatching { parseSeasons(SharedMovieBoxClient.seasonInfo(subjectId)) }
-                    .getOrDefault(emptyList())
-                    .ifEmpty { seasons }
+            try {
+                freeSpaceBytes = runCatching { PlatformFiles.freeSpace() }.getOrDefault(-1L)
+                if (downloadSeasons.isEmpty() && isSeries) {
+                    downloadSeasons = runCatching { parseSeasons(SharedMovieBoxClient.seasonInfo(subjectId)) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                        .ifEmpty { seasons }
+                }
+                var rid = resourceId
+                if (rid == null) {
+                    rid = runCatching { SharedMovieBoxClient.detailExtras(subjectId).resourceId }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                }
+                downloadResourceId = rid
+                downloadOptions = null
+                downloadError = null
+                downloadSubtitles = emptyList()
+                downloadSubtitle = null
+                val media = if (rid != null) resolve(se, ep, subjectId, rid) else null
+                downloadOptions = media
+                downloadIndex = 0
+                downloadSubtitles = if (rid != null) {
+                    runCatching {
+                        val streamIds = media?.subtitleStreamIds.orEmpty()
+                        SharedMovieBoxClient.subtitleTracks(
+                            subjectId = subjectId,
+                            resourceId = rid,
+                            se = if (isSeries) se else 0,
+                            ep = if (isSeries) ep else 0,
+                            streamId = streamIds.firstOrNull() ?: media?.streams?.firstOrNull()?.streamKey,
+                            extraStreamIds = streamIds.drop(1),
+                        )
+                    }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                downloadSubtitle = null
+                if (media == null) downloadError = "Tidak ada stream untuk di-download."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                downloadError = friendlyErrorMessage(e.message.orEmpty())
             }
-            var rid = resourceId
-            if (rid == null) {
-                rid = runCatching { SharedMovieBoxClient.detailExtras(subjectId).resourceId }.getOrNull()
-            }
-            downloadResourceId = rid
-            downloadOptions = null
-            downloadError = null
-            downloadSubtitles = emptyList()
-            downloadSubtitle = null
-            val media = if (rid != null) resolve(se, ep, subjectId, rid) else null
-            downloadOptions = media
-            downloadIndex = 0
-            downloadSubtitles = if (rid != null) {
-                runCatching {
-                    val streamIds = media?.subtitleStreamIds.orEmpty()
-                    SharedMovieBoxClient.subtitleTracks(
-                        subjectId = subjectId,
-                        resourceId = rid,
-                        se = if (isSeries) se else 0,
-                        ep = if (isSeries) ep else 0,
-                        streamId = streamIds.firstOrNull() ?: media?.streams?.firstOrNull()?.streamKey,
-                        extraStreamIds = streamIds.drop(1),
-                    )
-                }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-            downloadSubtitle = null
-            if (media == null) downloadError = "Tidak ada stream untuk di-download."
             resolvingDownload = false
         }
     }
 
     fun play(se: Int, ep: Int) {
         scope.launch {
-            val resolved = resolve(se, ep)
+            val resolved = try {
+                resolve(se, ep)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                playError = friendlyErrorMessage(e.message.orEmpty())
+                return@launch
+            }
             if (resolved == null) {
                 playError = if (isSeries) {
                     "Tidak ada stream untuk S${se}E$ep. Coba server atau audio lain."

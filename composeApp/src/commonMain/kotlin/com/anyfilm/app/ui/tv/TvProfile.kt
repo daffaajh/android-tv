@@ -152,9 +152,8 @@ fun TvProfileScreen(
             throw cancelled
         } catch (e: Exception) {
             error = e.message?.takeIf { it.isNotBlank() } ?: "Gagal memuat perangkat."
-        } finally {
-            loading = false
         }
+        loading = false
     }
     LaunchedEffect(Unit) {
         while (true) {
