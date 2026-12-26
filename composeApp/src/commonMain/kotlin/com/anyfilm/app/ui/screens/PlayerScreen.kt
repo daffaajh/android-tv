@@ -57,16 +57,21 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.anyfilm.app.PlatformBackHandler
 import com.anyfilm.app.PlayerPrefs
 import com.anyfilm.app.VideoPlayer
 import com.anyfilm.app.data.DubOption
@@ -220,21 +225,23 @@ fun PlayerScreen(
     val tvFullscreen = fullscreen || tvUi
     val playFocus = remember { FocusRequester() }
     val settingsCloseFocus = remember { FocusRequester() }
-    LaunchedEffect(tvUi) {
-        if (tvUi) controller.state.controlsVisible = true
+    val settingsButtonFocus = remember { FocusRequester() }
+    val errorRetryFocus = remember { FocusRequester() }
+    val conflictTakeoverFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    // TV remote state: whether any HUD control owns focus, a key-activity tick
+    // that resets the HUD auto-hide timer, and where focus returns after settings.
+    var hudFocused by remember { mutableStateOf(false) }
+    var hudActivityTick by remember { mutableStateOf(0) }
+    var returnFocusToSettings by remember { mutableStateOf(false) }
+    // Stream resolution / recovery state (TV overlays + guarded auto-fallback).
+    var resolving by remember(request) {
+        mutableStateOf(request.provider == Provider.MovieBox && activeSubjectId != null && streamUrl.isBlank())
     }
-    LaunchedEffect(tvUi, controller.state.controlsVisible, playbackSettingsOpen) {
-        if (tvUi && controller.state.controlsVisible && !playbackSettingsOpen) {
-            kotlinx.coroutines.delay(100)
-            runCatching { playFocus.requestFocus() }
-        }
-    }
-    LaunchedEffect(tvUi, playbackSettingsOpen) {
-        if (tvUi && playbackSettingsOpen) {
-            kotlinx.coroutines.delay(100)
-            runCatching { settingsCloseFocus.requestFocus() }
-        }
-    }
+    var forcingReload by remember(request) { mutableStateOf(false) }
+    var autoFallbackDone by remember(request) { mutableStateOf(false) }
+    var lastPositionMs by remember(request) { mutableStateOf(0L) }
+    var slowBuffering by remember(request) { mutableStateOf(false) }
     // Backend session: true once this screen owns the account's active stream.
     var backendSessionActive by remember(request) { mutableStateOf(false) }
     // 409 from start: another device is streaming, offer to move it here.
@@ -273,11 +280,75 @@ fun PlayerScreen(
     // Real buffering state from the native player (duration may be indefinite on HLS).
     val buffering = controller.state.isBuffering && controller.state.errorMessage == null
 
+    // TV overlays: a TV must never sit on a black screen. The conflict card wins
+    // over stream errors; the preparing card only covers a blank surface while
+    // streams are still resolving. All three are TV-only (phone keeps its sheet).
+    val playbackError = controller.state.errorMessage
+    val tvConflictVisible = tvUi && busyDeviceName != null
+    // Only a missing URL blocks: a background resolution failure (loadError)
+    // never covers a stream that is already playing; real playback failures
+    // surface through controller.state.errorMessage instead.
+    val tvStreamFailure = !resolving && streamUrl.isBlank()
+    val tvPrepareVisible = tvUi && !tvConflictVisible && !forcingReload &&
+        playbackError == null && streamUrl.isBlank() && resolving
+    // A playback error that the one-shot auto-fallback is about to handle does
+    // not flash the error card; once the hop is spent the card shows instead.
+    val tvAutoFallbackPending = tvUi && playbackError != null && !autoFallbackDone && !forcingReload &&
+        busyDeviceName == null && streams.size > 1 && streams.any { it.url != streamUrl }
+    val tvErrorVisible = tvUi && !tvConflictVisible && !forcingReload && !tvPrepareVisible &&
+        !tvAutoFallbackPending && (playbackError != null || tvStreamFailure)
+    val tvOverlayVisible = tvConflictVisible || tvPrepareVisible || tvErrorVisible
+
+    LaunchedEffect(tvUi) {
+        if (tvUi) controller.state.controlsVisible = true
+    }
+    // TV focus landing: settings sheet -> Close, HUD -> Settings (when coming
+    // back from the sheet) or Play. Overlays request their own primary action.
+    LaunchedEffect(tvUi, controller.state.controlsVisible, playbackSettingsOpen, tvOverlayVisible) {
+        if (!tvUi) return@LaunchedEffect
+        when {
+            playbackSettingsOpen && !tvOverlayVisible -> {
+                delay(100)
+                runCatching { settingsCloseFocus.requestFocus() }
+            }
+            !playbackSettingsOpen && controller.state.controlsVisible && !tvOverlayVisible -> {
+                delay(100)
+                val preferred = if (returnFocusToSettings) settingsButtonFocus else playFocus
+                val ok = runCatching { preferred.requestFocus() }.isSuccess
+                if (!ok && returnFocusToSettings) runCatching { playFocus.requestFocus() }
+                returnFocusToSettings = false
+            }
+        }
+    }
+    // A blocking TV overlay (conflict/error/preparing) replaces the settings sheet;
+    // once it clears, focus lands on Play rather than jumping back to Settings.
+    LaunchedEffect(tvUi, tvOverlayVisible) {
+        if (tvUi && tvOverlayVisible) {
+            playbackSettingsOpen = false
+            returnFocusToSettings = false
+        }
+    }
+    // TV HUD auto-hide: 6s of remote inactivity; paused while the settings sheet
+    // or an overlay is open, and reset by every D-pad / Center key press.
+    LaunchedEffect(tvUi, controller.state.controlsVisible, playbackSettingsOpen, tvOverlayVisible, hudActivityTick) {
+        if (!tvUi) return@LaunchedEffect
+        if (!controller.state.controlsVisible || playbackSettingsOpen || tvOverlayVisible) return@LaunchedEffect
+        delay(6_000)
+        controller.state.controlsVisible = false
+    }
+    // "Masih memuat…" hint when buffering drags on (TV only; phone label unchanged).
+    LaunchedEffect(tvUi, buffering, streamUrl, reload) {
+        slowBuffering = false
+        if (!tvUi || !buffering) return@LaunchedEffect
+        delay(8_000)
+        slowBuffering = true
+    }
 
     // Resolve streams and subtitle tracks for the active subject/resource.
     LaunchedEffect(activeSubjectId, currentSe, currentEp, reload) {
         val subjectId = activeSubjectId ?: return@LaunchedEffect
         if (request.provider != Provider.MovieBox) return@LaunchedEffect
+        resolving = true
         status = "Memuat stream…"
         loadError = null
         runCatching {
@@ -392,6 +463,7 @@ fun PlayerScreen(
             loadError = it.message ?: "Gagal memuat stream"
             status = null
         }
+        resolving = false
     }
 
     // Stale signed URLs saved by "Lanjutkan menonton" can fail; recover by
@@ -412,6 +484,7 @@ fun PlayerScreen(
                 if (match != null) {
                     activeSubjectId = match.id
                     activeResourceId = null
+                    resolving = true
                     streamUrl = ""
                 }
             } catch (e: CancellationException) {
@@ -579,7 +652,48 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(currentEp) { autoNext = true }
+    // TV auto-fallback: when a stream fails to play and another resolved stream
+    // exists, hop to it exactly once; if that also fails the overlay takes over.
+    LaunchedEffect(tvUi, controller.state.errorMessage, streamUrl, streams, forcingReload) {
+        if (!tvUi || forcingReload) return@LaunchedEffect
+        if (controller.state.errorMessage == null) return@LaunchedEffect
+        if (autoFallbackDone || busyDeviceName != null) return@LaunchedEffect
+        if (streams.size <= 1 || streams.none { it.url != streamUrl }) return@LaunchedEffect
+        autoFallbackDone = true
+        val resumeAt = lastPositionMs.takeIf { it > 0 } ?: pendingSeekMs
+        tryNextStream()
+        if (resumeAt > 0) pendingSeekMs = resumeAt
+    }
+
+    /**
+     * TV "Coba lagi": re-resolve streams (reload++) and, when playback itself
+     * failed, bounce the URL through the controller so it re-prepares the media
+     * (setMedia clears the error and starts buffering again).
+     */
+    fun retryFromTop() {
+        autoFallbackDone = false
+        reload++
+        if (controller.state.errorMessage == null || streamUrl.isBlank()) return
+        val url = streamUrl
+        val cookie = streamCookie
+        val savedPosition = lastPositionMs.takeIf { it > 0 } ?: pendingSeekMs
+        forcingReload = true
+        scope.launch {
+            streamUrl = ""
+            delay(60)
+            if (streamUrl.isBlank()) {
+                streamCookie = cookie
+                streamUrl = url
+            }
+            if (savedPosition > 0) pendingSeekMs = savedPosition
+            forcingReload = false
+        }
+    }
+
+    LaunchedEffect(currentEp) {
+        autoNext = true
+        autoFallbackDone = false
+    }
 
     // Auto-next a couple of seconds before the episode ends.
     LaunchedEffect(controller) {
@@ -598,6 +712,7 @@ fun PlayerScreen(
         while (true) {
             delay(5_000)
             val position = controller.state.positionMs
+            if (position > 0) lastPositionMs = position
             if (position > 0 && kotlin.math.abs(position - lastSaved) > 2_000) {
                 lastSaved = position
                 saveProgress(position, controller.state.durationMs)
@@ -802,45 +917,89 @@ fun PlayerScreen(
         }
     }
 
-    // TV remote shortcuts: seek / toggle when focus is not on a control, and
-    // any D-pad press brings the HUD back when it is hidden.
-    fun handleTvKey(event: KeyEvent): Boolean {
-        if (!tvUi || event.type != KeyEventType.KeyDown || playbackSettingsOpen) return false
-        return when (event.key) {
-            Key.DirectionLeft -> {
-                controller.seekBy(-10_000L)
-                controller.state.controlsVisible = true
-                controller.state.gestureLabel = "-10s"
-                true
-            }
-            Key.DirectionRight -> {
-                controller.seekBy(10_000L)
-                controller.state.controlsVisible = true
-                controller.state.gestureLabel = "+10s"
-                true
-            }
-            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                controller.toggle()
-                controller.state.controlsVisible = true
-                true
-            }
-            Key.DirectionUp, Key.DirectionDown -> {
-                if (!controller.state.controlsVisible) {
-                    controller.state.controlsVisible = true
-                    true
-                } else {
-                    false
-                }
-            }
-            else -> false
+    // TV Back: closes settings first, then the HUD, and only then leaves the
+    // player. System/remote Back is routed here; phone keeps the shell handler.
+    fun handleTvBack() {
+        when {
+            playbackSettingsOpen -> playbackSettingsOpen = false
+            controller.state.controlsVisible && !tvOverlayVisible -> controller.state.controlsVisible = false
+            else -> leavePlayer()
         }
+    }
+    PlatformBackHandler(enabled = tvUi) { handleTvBack() }
+
+    // TV remote key routing. D-pad drives real Compose focus:
+    //  - settings sheet / full-card overlays: keys pass straight through to the
+    //    focus graph (Compose focus traversal + focused tvClickable click);
+    //  - HUD hidden: any D-pad/Center press just brings the HUD back (consumed);
+    //  - HUD visible: directions call focusManager.moveFocus. Only when no HUD
+    //    control exists Left/Right does it fall back to ∓10s seek; Center/Enter
+    //    is never consumed so the focused control's click handles it.
+    fun handleTvKey(event: KeyEvent): Boolean {
+        if (!tvUi || event.type != KeyEventType.KeyDown) return false
+        val key = event.key
+        if (key == Key.Escape) {
+            handleTvBack()
+            return true
+        }
+        val direction = when (key) {
+            Key.DirectionLeft -> FocusDirection.Left
+            Key.DirectionRight -> FocusDirection.Right
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            else -> null
+        }
+        val center = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
+        if (direction == null && !center) return false
+        if (playbackSettingsOpen || tvOverlayVisible) return false
+
+        if (!controller.state.controlsVisible) {
+            hudActivityTick++
+            controller.state.controlsVisible = true
+            return true
+        }
+
+        hudActivityTick++
+        if (direction != null) {
+            if (focusManager.moveFocus(direction)) return true
+            if (!hudFocused) {
+                // Focus was dropped (e.g. the focused control left the tree):
+                // put it back on Play instead of treating this as a seek/scroll.
+                runCatching { playFocus.requestFocus() }
+                return true
+            }
+            // No control in that direction: Left/Right scrub the timeline.
+            when (direction) {
+                FocusDirection.Left -> {
+                    controller.seekBy(-10_000L)
+                    controller.state.gestureLabel = "-10s"
+                }
+                FocusDirection.Right -> {
+                    controller.seekBy(10_000L)
+                    controller.state.gestureLabel = "+10s"
+                }
+                else -> Unit
+            }
+            return true
+        }
+        // Center/Enter is never consumed: the focused HUD control's tvClickable
+        // (clickable) handles OK/Enter itself.
+        return false
     }
 
     Column(
         modifier
             .fillMaxSize()
             .background(CanvasDark)
-            .then(if (tvUi) Modifier.onKeyEvent { handleTvKey(it) } else Modifier),
+            .then(
+                if (tvUi) {
+                    Modifier
+                        .onFocusChanged { hudFocused = it.hasFocus }
+                        .onPreviewKeyEvent { handleTvKey(it) }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         if (!tvFullscreen) {
             Row(
@@ -872,7 +1031,7 @@ fun PlayerScreen(
                 subtitleStyle = subtitleStyle,
             )
             if (buffering) {
-                BufferingIndicator(Modifier.align(Alignment.Center))
+                BufferingIndicator(Modifier.align(Alignment.Center), slow = slowBuffering)
             }
             controller.state.gestureLabel?.let { label ->
                 Column(
@@ -904,7 +1063,7 @@ fun PlayerScreen(
             }
 
             // Playback UI: semua kontrol & pengaturan ada di atas video
-            if (playbackSettingsOpen) {
+            if (playbackSettingsOpen && !tvOverlayVisible) {
                 Column(
                     modifier = Modifier
                         .matchParentSize()
@@ -959,7 +1118,10 @@ fun PlayerScreen(
                     Text(playbackError, style = EditorialType.caption, color = LiveRed)
                     Spacer(Modifier.height(Spacing.sm))
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        DarkPill("Coba lagi") { reload++ }
+                        // Re-resolve AND bounce the URL through the controller so a
+                        // failed playback actually re-prepares even if the resolved
+                        // link is identical (reload++ alone would not restart it).
+                        DarkPill("Coba lagi") { retryFromTop() }
                         if (streams.size > 1) {
                             DarkPill("Coba stream lain") { tryNextStream() }
                         }
@@ -1264,44 +1426,53 @@ fun PlayerScreen(
                 }
             }
                 }
-            } else {
+            } else if (!tvOverlayVisible) {
                 // HUD tampil/hilang dengan 1 ketukan pada video (lihat VideoPlayer.android.kt).
                 if (controller.state.controlsVisible) {
-                    // Top-right: Settings icon + Pindah perangkat icon.
+                    // Top-right: Settings. TV hides Cast ("Pindah perangkat") and QR
+                    // pairing here: TV-to-TV handoff is phone-only and pairing lives
+                    // in TV onboarding / the account menu.
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(if (tvUi) Spacing.lg else Spacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     ) {
-                        PlayerOverlayButton(onClick = { playbackSettingsOpen = true }) {
+                        PlayerOverlayButton(
+                            onClick = {
+                                returnFocusToSettings = true
+                                playbackSettingsOpen = true
+                            },
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Settings,
                                 contentDescription = "Pengaturan",
                                 tint = Color.White,
                             )
                         }
-                        PlayerOverlayButton(onClick = { openDevicePicker() }) {
-                            Icon(
-                                imageVector = Icons.Filled.Cast,
-                                contentDescription = "Pindah perangkat",
-                                tint = Color.White,
-                            )
-                        }
-                        PlayerOverlayButton(
-                            onClick = {
-                                pairingStatus = null
-                                pairingProgress = 0
-                                pairedDeviceName = null
-                                isPairing = true
-                                pairingDialogOpen = true
-                            },
-                        ) {
-                            Text(
-                                text = "QR",
-                                style = EditorialType.caption,
-                                color = Color.White,
-                            )
+                        if (!tvUi) {
+                            PlayerOverlayButton(onClick = { openDevicePicker() }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Cast,
+                                    contentDescription = "Pindah perangkat",
+                                    tint = Color.White,
+                                )
+                            }
+                            PlayerOverlayButton(
+                                onClick = {
+                                    pairingStatus = null
+                                    pairingProgress = 0
+                                    pairedDeviceName = null
+                                    isPairing = true
+                                    pairingDialogOpen = true
+                                },
+                            ) {
+                                Text(
+                                    text = "QR",
+                                    style = EditorialType.caption,
+                                    color = Color.White,
+                                )
+                            }
                         }
                     }
 
@@ -1329,6 +1500,23 @@ fun PlayerScreen(
                         }
                         PlayerTransportButton(onClick = { controller.seekBy(10_000L) }) {
                             Icon(Icons.Filled.Forward10, contentDescription = "Maju 10 detik", tint = Color.White)
+                        }
+                        if (tvUi) {
+                            // TV: Settings sits right after +10s so Left/Right on the
+                            // remote always reaches it without relying on Up navigation.
+                            PlayerTransportButton(
+                                onClick = {
+                                    returnFocusToSettings = true
+                                    playbackSettingsOpen = true
+                                },
+                                modifier = Modifier.focusRequester(settingsButtonFocus),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = "Pengaturan",
+                                    tint = Color.White,
+                                )
+                            }
                         }
                         val duration = controller.state.durationMs
                         Text(
@@ -1378,6 +1566,89 @@ fun PlayerScreen(
                                     contentDescription = "Layar penuh",
                                     tint = Color.White,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TV full-card overlays: conflict (409), stream/playback failure, and
+            // the initial "Menyiapkan stream…" cover. Drawn above video + HUD so a
+            // TV never shows an unresponsive black screen.
+            if (tvUi && tvOverlayVisible) {
+                val conflictDevice = busyDeviceName
+                when {
+                    tvConflictVisible && conflictDevice != null -> {
+                        TvPlayerOverlayCard(
+                            title = "$conflictDevice sedang menonton, silahkan keluar",
+                            message = "Hanya satu perangkat yang bisa menonton dalam satu akun. " +
+                                "Pindahkan tontonan ke TV ini untuk melanjutkan, atau keluar dari pemutar.",
+                            detail = handoffError,
+                        ) {
+                            TvRequestInitialFocus(conflictTakeoverFocus, conflictDevice)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvOverlayPillButton(
+                                    label = if (handoffBusy) "Memindahkan…" else "Pindahkan ke TV ini",
+                                    primary = true,
+                                    modifier = Modifier.focusRequester(conflictTakeoverFocus),
+                                ) {
+                                    if (!handoffBusy) moveSessionHere()
+                                }
+                                TvOverlayPillButton(label = "Keluar") {
+                                    busyDeviceName = null
+                                    handoffError = null
+                                    leavePlayer()
+                                }
+                            }
+                        }
+                    }
+                    tvPrepareVisible -> {
+                        TvPlayerOverlayCard(
+                            title = "Menyiapkan stream…",
+                            message = request.title.takeIf { it.isNotBlank() }
+                                ?: "Sedang menyiapkan sumber video.",
+                            showSpinner = true,
+                        )
+                    }
+                    else -> {
+                        val errorDetail = loadError ?: playbackError
+                        val errorTitle = when {
+                            playbackError != null && loadError == null -> "Tidak dapat memutar video"
+                            else -> "Stream tidak tersedia"
+                        }
+                        val errorMessage = errorDetail
+                            ?.let { friendlyErrorMessage(it) }
+                            ?: "Tidak ada sumber video yang bisa diputar untuk judul ini."
+                        TvPlayerOverlayCard(
+                            title = errorTitle,
+                            message = errorMessage,
+                            detail = if (playbackError != null && loadError != null) {
+                                friendlyErrorMessage(playbackError)
+                            } else {
+                                null
+                            },
+                        ) {
+                            TvRequestInitialFocus(errorRetryFocus, errorTitle + "|" + streamUrl)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvOverlayPillButton(
+                                    label = "Coba lagi",
+                                    primary = true,
+                                    modifier = Modifier.focusRequester(errorRetryFocus),
+                                ) { retryFromTop() }
+                                if (streams.size > 1) {
+                                    TvOverlayPillButton(label = "Coba stream lain") {
+                                        val resumeAt = lastPositionMs.takeIf { it > 0 }
+                                        tryNextStream()
+                                        if (resumeAt != null) pendingSeekMs = resumeAt
+                                    }
+                                }
+                                TvOverlayPillButton(label = "Kembali") { leavePlayer() }
                             }
                         }
                     }
@@ -1674,7 +1945,7 @@ private fun TransportButton(
 
 /** Shown over the video while the item's duration is not known yet. */
 @Composable
-private fun BufferingIndicator(modifier: Modifier = Modifier) {
+private fun BufferingIndicator(modifier: Modifier = Modifier, slow: Boolean = false) {
     Row(
         modifier = modifier
             .background(Color.Black.copy(alpha = 0.55f), CircleShape)
@@ -1687,7 +1958,109 @@ private fun BufferingIndicator(modifier: Modifier = Modifier) {
             color = Color.White,
             strokeWidth = 2.dp,
         )
-        Text("Buffering…", style = EditorialType.caption, color = Color.White)
+        if (slow) {
+            Column {
+                Text("Masih memuat…", style = EditorialType.caption, color = Color.White)
+                Text(
+                    "Koneksi mungkin lambat",
+                    style = EditorialType.caption,
+                    color = Color.White.copy(alpha = 0.75f),
+                )
+            }
+        } else {
+            Text("Buffering…", style = EditorialType.caption, color = Color.White)
+        }
+    }
+}
+
+/**
+ * TV-only full-card overlay: dark scrim + centered rounded card with a title,
+ * body copy, optional red detail line (device/stream error) and action row.
+ * Composed above video, HUD and the settings sheet.
+ */
+@Composable
+private fun TvPlayerOverlayCard(
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    showSpinner: Boolean = false,
+    content: @Composable () -> Unit = {},
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.78f))
+            .padding(horizontal = 32.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .background(SurfaceDark, RoundedCornerShape(20.dp))
+                .padding(horizontal = 28.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (showSpinner) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(36.dp),
+                    color = JazeeraOrange,
+                    strokeWidth = 3.dp,
+                )
+                Spacer(Modifier.height(Spacing.md))
+            }
+            Text(
+                text = title,
+                style = EditorialType.headlineMd,
+                color = TextHeadline,
+                textAlign = TextAlign.Center,
+            )
+            if (message.isNotBlank()) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    text = message,
+                    style = EditorialType.body,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            if (!detail.isNullOrBlank()) {
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    text = detail,
+                    style = EditorialType.bodySm,
+                    color = LiveRed,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(Spacing.lg))
+            content()
+        }
+    }
+}
+
+/** Primary/secondary pill button for the TV overlay cards (remote-focusable). */
+@Composable
+private fun TvOverlayPillButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .tvClickable(shape = PillShape, focusScale = 1.05f, onClick = onClick)
+            .background(if (primary) JazeeraOrange else Graphite, PillShape)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = EditorialType.button,
+            color = if (primary) Ink else TextPrimary,
+        )
     }
 }
 

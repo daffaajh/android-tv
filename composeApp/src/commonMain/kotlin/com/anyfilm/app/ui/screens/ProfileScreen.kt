@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,7 +71,8 @@ import com.anyfilm.app.theme.Paper
 import com.anyfilm.app.theme.Slate
 import com.anyfilm.app.data.backend.devicePlatform
 import com.anyfilm.app.data.backend.deviceSupportsTv
-import com.anyfilm.app.ui.tv.TvPairingScreen
+import com.anyfilm.app.ui.tv.TvProfileScreen
+import com.anyfilm.app.ui.tv.isTvUi
 import com.anyfilm.app.ui.tv.tvClickable
 import com.anyfilm.app.theme.Spacing
 import com.anyfilm.app.theme.Success
@@ -124,17 +127,23 @@ private val DnsChoices = dnsProviders.map { provider ->
  * Gmail address while signed in - tapping it opens [AccountScreen]), then
  * Riwayat, Region & DNS, Player, Info Penyimpanan, Notifikasi and Tentang
  * Aplikasi. Every section uses the small black uppercase label + hairline.
+ *
+ * TV gets its own 10-foot layout ([TvProfileScreen]) instead of this phone
+ * page. Pairing is never initiated from a phone: it lives in [AccountScreen]
+ * under PERANGKAT and only scans the QR shown on the TV.
  */
 @Composable
 fun ProfileScreen(
     onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    if (isTvUi()) {
+        TvProfileScreen(modifier = modifier, onOpenDownloads = onOpenDownloads)
+        return
+    }
     var loggedIn by remember { mutableStateOf(SharedBackendClient.isLoggedIn) }
     var accountEmail by remember { mutableStateOf(SharedBackendClient.currentUser?.email.orEmpty()) }
     var showAccount by remember { mutableStateOf(false) }
-    var pairingOpen by remember { mutableStateOf(false) }
-    val isTvDevice = remember { deviceSupportsTv() }
 
     LaunchedEffect(Unit) { DownloadStore.load() }
     val entries = DownloadStore.entries
@@ -250,35 +259,6 @@ fun ProfileScreen(
             }
             HorizontalDivider(color = HairlineDark)
         }
-
-        // ── Pairing TV ─────────────────────────────────────────────────────
-        SmallSectionLabel("Hubungkan TV")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = if (isTvDevice) "Pairing perangkat ini dengan HP" else "Hubungkan TV dengan akun ini",
-                    style = EditorialType.headlineSm,
-                    color = TextHeadline,
-                )
-                Text(
-                    text = if (isTvDevice) {
-                        "Tampilkan kode/QR lalu scan dari HP yang sudah login."
-                    } else {
-                        "Masukkan kode dari TV atau tampilkan kode/QR untuk dipindai."
-                    },
-                    style = EditorialType.caption,
-                    color = TextSecondary,
-                )
-            }
-            Spacer(Modifier.width(Spacing.sm))
-            DarkPill("Pairing") { pairingOpen = true }
-        }
-        HorizontalDivider(color = HairlineDark)
 
         UpdateNotice()
 
@@ -407,29 +387,6 @@ fun ProfileScreen(
         SettingRow("Dibuat dengan", "Compose Multiplatform")
 
         Spacer(Modifier.height(Spacing.huge))
-    }
-
-    if (pairingOpen) {
-        if (isTvDevice) {
-            TvPairingScreen(
-                onBack = { pairingOpen = false },
-                onPaired = {
-                    pairingOpen = false
-                    loggedIn = SharedBackendClient.isLoggedIn
-                    accountEmail = SharedBackendClient.currentUser?.email.orEmpty()
-                },
-            )
-        } else {
-            PairingDialog(
-                isTv = isTvDevice,
-                onDismiss = { pairingOpen = false },
-                onPaired = {
-                    pairingOpen = false
-                    loggedIn = SharedBackendClient.isLoggedIn
-                    accountEmail = SharedBackendClient.currentUser?.email.orEmpty()
-                },
-            )
-        }
     }
 
     if (confirmClearDownloads) {
@@ -623,6 +580,7 @@ private fun AccountScreen(
     var devices by remember { mutableStateOf(emptyList<AccountDevice>()) }
     var refreshKey by remember { mutableStateOf(0) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
+    var pairDialogOpen by remember { mutableStateOf(false) }
 
     var currentPasswordInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
@@ -861,6 +819,34 @@ private fun AccountScreen(
         Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
             Text("PERANGKAT", style = EditorialType.labelBlack, color = TextHeadline)
             Spacer(Modifier.height(Spacing.sm))
+            // Pairing is TV-initiated: the phone only scans the QR shown on the
+            // TV (or types its code) to attach that TV to this account.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Spacing.sm))
+                    .background(SurfaceDark)
+                    .tvClickable(focusScale = 1.02f, onClickLabel = "Pairing ke TV") { pairDialogOpen = true }
+                    .padding(horizontal = Spacing.md, vertical = Spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Pairing ke TV (Scan QR)",
+                        style = EditorialType.headlineSm,
+                        color = TextHeadline,
+                    )
+                    Spacer(Modifier.height(Spacing.xxs))
+                    Text(
+                        text = "Scan QR yang tampil di layar TV untuk menghubungkan TV ke akun ini.",
+                        style = EditorialType.caption,
+                        color = TextSecondary,
+                    )
+                }
+                Spacer(Modifier.width(Spacing.sm))
+                Text("›", style = EditorialType.headlineSm, color = TextSecondary)
+            }
+            Spacer(Modifier.height(Spacing.md))
             if (devicesLoading && devices.isEmpty()) {
                 Text("Memuat perangkat…", style = EditorialType.caption, color = TextSecondary)
             }
@@ -993,6 +979,19 @@ private fun AccountScreen(
         BackendStatusRow(online = backendOnline)
         SettingRow("Server backend", SharedBackendClient.baseUrl)
         Spacer(Modifier.height(Spacing.huge))
+    }
+
+    if (pairDialogOpen) {
+        PairingDialog(
+            isTv = false,
+            onDismiss = { pairDialogOpen = false },
+            onPaired = {
+                // The TV just joined this account: refresh the device list so
+                // it shows up immediately.
+                pairDialogOpen = false
+                refreshKey += 1
+            },
+        )
     }
 
     if (confirmDeleteAccount) {

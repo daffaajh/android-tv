@@ -1,6 +1,8 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.anyfilm.app.ui.tv.TvAniFamDetailContent
+import com.anyfilm.app.ui.tv.isTvUi
 import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -257,6 +259,56 @@ fun AniFamDetailScreen(
     val continueEpisode = lastWatched?.let { entry ->
         episodes.firstOrNull { it.number == entry.ep }
             ?: episodes.minByOrNull { abs(it.number - entry.ep) }
+    }
+
+    // TV: 10-foot detail page (hero, seasonless episode rail, sub/dub pills,
+    // continue-watching shortcut, related rail). Phone layout below is untouched.
+    if (isTvUi()) {
+        val detail = info
+        val tvRelated = detail?.let { d ->
+            (d.related + d.recommended).distinctBy { it.id }.filter { it.id != d.id }
+        }.orEmpty()
+        val continueItem = continueEpisode
+        TvAniFamDetailContent(
+            movie = activeMovie,
+            info = detail,
+            episodes = episodes,
+            track = track,
+            selectedEpisode = selectedEpisode,
+            busyEpisode = busyEpisode,
+            continueEpisodeNumber = continueItem?.number,
+            continueNote = lastWatched?.let { entry ->
+                buildString {
+                    append("Terakhir ditonton: E${entry.ep}")
+                    if (entry.positionMs > 0) {
+                        append(" · ${entry.positionLabel} · ${(entry.progress * 100).toInt()}% ditonton")
+                    }
+                }
+            },
+            loading = loading,
+            error = error,
+            playError = playError,
+            related = tvRelated,
+            watchlistSaved = watchlistSaved,
+            watchlistBusy = watchlistBusy,
+            watchlistNote = watchlistMessage
+                ?: if (!SharedBackendClient.isLoggedIn) "Masuk dulu di Profile" else null,
+            onSelectTrack = { value -> if (value != track) selectTrack(value) },
+            onPlaySelected = {
+                (episodes.firstOrNull { it.number == selectedEpisode } ?: episodes.firstOrNull())
+                    ?.let { playEpisode(it) }
+            },
+            onPlayEpisode = { number ->
+                episodes.firstOrNull { it.number == number }?.let { playEpisode(it) }
+            },
+            onContinue = { continueItem?.let { playEpisode(it) } },
+            onOpenRelated = { item -> openRelated(item) },
+            onToggleWatchlist = { toggleWatchlist() },
+            onBack = { goBack() },
+            onRetry = { reload++ },
+            modifier = modifier,
+        )
+        return
     }
 
     Column(

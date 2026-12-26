@@ -1,6 +1,8 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import com.anyfilm.app.ui.tv.TvDetailContent
+import com.anyfilm.app.ui.tv.isTvUi
 import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -379,6 +381,47 @@ fun DetailScreen(
                 watchlistBusy = false
             }
         }
+    }
+
+    // TV: 10-foot Netflix/Disney-style detail. `LocalTvMode` is constant for the
+    // process, so skipping the phone-only composition below is free.
+    if (isTvUi()) {
+        val info = detail
+        TvDetailContent(
+            movie = info?.movie ?: movie,
+            description = info?.description.orEmpty(),
+            editorial = editorial,
+            serverCount = extras?.resources?.size ?: 0,
+            isSeries = isSeries,
+            seasons = seasons,
+            activeSeason = activeSeason,
+            selectedEpisode = selectedEpisode,
+            episodeCount = episodeCount,
+            onSelectSeason = { season ->
+                if (season != activeSeason) {
+                    activeSeason = season
+                    selectedEpisode = 1
+                    episodePage = 0
+                }
+            },
+            onSelectEpisode = { episode -> selectedEpisode = episode },
+            onPlaySelected = { play(activeSeason, selectedEpisode) },
+            onPlayEpisode = { se, ep -> play(se, ep) },
+            onBack = onBack,
+            loading = loading || (info == null && error == null),
+            error = error,
+            onRetry = { reload++ },
+            playError = playError,
+            related = related,
+            onOpen = onOpen,
+            watchlistSaved = watchlistSaved,
+            watchlistBusy = watchlistBusy,
+            watchlistNote = watchlistMessage
+                ?: if (!SharedBackendClient.isLoggedIn) "Masuk dulu di Profile" else null,
+            onToggleWatchlist = { toggleWatchlist() },
+            modifier = modifier,
+        )
+        return
     }
 
     Column(
@@ -964,7 +1007,7 @@ private fun downloadJobLine(job: DownloadJob): String {
  * expose these fields, so they are read from the same raw JSON with the key
  * aliases the BFF has used across versions.
  */
-private data class EditorialMeta(
+internal data class EditorialMeta(
     val rating: String? = null,
     val duration: String? = null,
     val country: String? = null,

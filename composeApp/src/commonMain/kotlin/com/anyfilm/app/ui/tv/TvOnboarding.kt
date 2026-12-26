@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.theme.AppFontFamily
@@ -45,7 +45,6 @@ import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.Graphite
 import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.JazeeraOrange
-import com.anyfilm.app.theme.Spacing
 import com.anyfilm.app.theme.TextHeadline
 import com.anyfilm.app.theme.TextSecondary
 
@@ -53,8 +52,9 @@ import com.anyfilm.app.theme.TextSecondary
  * First-run 10-foot welcome screen for a TV that is not signed in yet.
  *
  * Animated "not connected" signal + one big focusable "Hubungkan TV" pill that
- * leads straight into the QR pairing screen. Sized for a 1280x720dp canvas
- * (centered column, max 860dp wide) so nothing looks stretched at 10 feet.
+ * leads straight into the QR-only pairing screen. Pairing is described as what
+ * it is: scan a QR shown on the TV with the AnyFilm app on a signed-in phone.
+ * Sized for a 1280x720dp canvas (centered column, max 880dp wide).
  */
 @Composable
 fun TvOnboarding(
@@ -64,21 +64,24 @@ fun TvOnboarding(
     val connectFocus = remember { FocusRequester() }
     TvRequestInitialFocus(connectFocus)
 
+    // One shared transition: a single pulse ring around the mark plus a soft
+    // dot blink. All values are read in the draw phase (graphicsLayer) so the
+    // animation never recomposes and stays cheap on TV boxes.
     val pulse = rememberInfiniteTransition(label = "tv-onboarding-pulse")
     val ringScale by pulse.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.18f,
+        initialValue = 0.86f,
+        targetValue = 1.24f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "ring-scale",
     )
     val ringAlpha by pulse.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.5f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "ring-alpha",
@@ -98,10 +101,10 @@ fun TvOnboarding(
             .fillMaxSize()
             .background(CanvasDark)
             .drawBehind {
-                // Static warm vignette; drawn once per resize, zero per-frame cost.
+                // Static warm vignette; zero per-frame cost.
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF2C1B0B), Color(0x00000000)),
+                        colors = listOf(Color(0xFF341F0C), Color(0x00000000)),
                         center = Offset(size.width * 0.5f, size.height * 0.42f),
                         radius = size.width * 0.55f,
                     ),
@@ -111,12 +114,12 @@ fun TvOnboarding(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 860.dp)
+                .widthIn(max = 880.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 40.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // "Signal lost" mark: brand block with one expanding pulse ring.
+            // "Signal waiting" mark: brand tile with one expanding pulse ring.
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
@@ -130,16 +133,16 @@ fun TvOnboarding(
                 )
                 Box(
                     modifier = Modifier
-                        .size(84.dp)
+                        .size(92.dp)
                         .background(Graphite, CircleShape)
                         .border(2.dp, JazeeraOrange.copy(alpha = 0.55f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    TvOnboardingBrand(size = 44.dp, textSize = 17.sp)
+                    TvOnboardingBrand(size = 48.dp, textSize = 19.sp)
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
 
             Row(
                 modifier = Modifier
@@ -159,8 +162,8 @@ fun TvOnboarding(
                     color = JazeeraOrange,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Black,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.6.sp,
+                    fontSize = 14.sp,
+                    letterSpacing = 1.4.sp,
                 )
             }
 
@@ -177,24 +180,35 @@ fun TvOnboarding(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Tampilkan QR di layar ini, lalu pindai dari aplikasi AnyFilm di HP. Akun, riwayat, dan lanjut menonton langsung tersinkron.",
+                text = "Pairing lewat QR dari HP yang sudah login. Tekan tombol di bawah, lalu pindai QR di layar ini dengan aplikasi AnyFilm di HP. Akun, riwayat, dan lanjut menonton langsung tersinkron.",
                 color = TextSecondary,
                 fontFamily = AppFontFamily,
                 fontSize = 16.sp,
-                lineHeight = 23.sp,
+                lineHeight = 24.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 640.dp),
+                modifier = Modifier.widthIn(max = 660.dp),
             )
 
             Spacer(Modifier.height(24.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OnboardingStep("1", "Buka AnyFilm di HP")
-                OnboardingStep("2", "Pilih Hubungkan TV")
-                OnboardingStep("3", "Scan QR di layar ini")
+                OnboardingStep("2", "Ketuk akun → Perangkat")
+                OnboardingStep("3", "Pairing ke TV → scan QR")
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Pairing hanya bisa dari HP yang sudah login.",
+                color = TextSecondary.copy(alpha = 0.8f),
+                fontFamily = AppFontFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(26.dp))
 
             Box(
                 modifier = Modifier
@@ -214,23 +228,26 @@ fun TvOnboarding(
                 )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             Text(
                 text = "Tekan OK di remote untuk mulai · kembali untuk keluar",
-                color = TextSecondary.copy(alpha = 0.65f),
+                color = TextSecondary.copy(alpha = 0.68f),
                 fontFamily = AppFontFamily,
-                fontSize = 12.sp,
-                letterSpacing = 0.4.sp,
+                fontSize = 14.sp,
+                letterSpacing = 0.2.sp,
+                textAlign = TextAlign.Center,
             )
         }
     }
 }
 
 @Composable
-private fun TvOnboardingBrand(size: androidx.compose.ui.unit.Dp, textSize: androidx.compose.ui.unit.TextUnit) {
+private fun TvOnboardingBrand(size: Dp, textSize: TextUnit) {
     Box(
-        modifier = Modifier.size(size).background(JazeeraOrange),
+        modifier = Modifier
+            .size(size)
+            .background(JazeeraOrange, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -249,8 +266,8 @@ private fun TvOnboardingBrand(size: androidx.compose.ui.unit.Dp, textSize: andro
 private fun OnboardingStep(number: String, label: String) {
     Row(
         modifier = Modifier
-            .background(Color.White.copy(alpha = 0.045f), RoundedCornerShape(14.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

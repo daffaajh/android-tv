@@ -22,9 +22,21 @@ data class HlsMediaPlaylist(
 fun isHlsMaster(playlist: String): Boolean =
     playlist.contains("#EXT-X-STREAM-INF", ignoreCase = true)
 
-private fun resolveHlsUrl(baseUrl: String, target: String): String =
-    if (target.startsWith("http")) target
-    else baseUrl.substringBeforeLast('/') + "/" + target.trimStart('/')
+private fun resolveHlsUrl(baseUrl: String, target: String): String {
+    val ref = target.trim()
+    if (ref.startsWith("http://", ignoreCase = true) || ref.startsWith("https://", ignoreCase = true)) return ref
+    if (baseUrl.isEmpty()) return ref
+    val schemeEnd = baseUrl.indexOf("://").let { if (it < 0) return ref else it }
+    val scheme = baseUrl.substring(0, schemeEnd)
+    // Protocol-relative (`//cdn/...`) and root-relative (`/path/...`) URIs must
+    // keep the origin; only plain relative paths join the playlist directory.
+    if (ref.startsWith("//")) return "$scheme:$ref"
+    if (ref.startsWith("/")) {
+        val hostEnd = baseUrl.indexOf('/', schemeEnd + 3).let { if (it < 0) baseUrl.length else it }
+        return baseUrl.substring(0, hostEnd) + ref
+    }
+    return baseUrl.substringBeforeLast('/') + "/" + ref
+}
 
 /** Parses a media playlist; returns null for master playlists or empty ones. */
 fun parseHlsMediaPlaylist(playlist: String, baseUrl: String = ""): HlsMediaPlaylist? {
@@ -97,11 +109,7 @@ fun parseHlsVariants(playlist: String, baseUrl: String = ""): List<HlsVariant> {
                 ?.toLongOrNull()
                 ?: 0L
         } else if (pendingHeight >= 0 && trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
-            val url = when {
-                trimmed.startsWith("http") -> trimmed
-                baseUrl.isNotEmpty() -> baseUrl.substringBeforeLast('/') + "/" + trimmed.trimStart('/')
-                else -> trimmed
-            }
+            val url = resolveHlsUrl(baseUrl, trimmed)
             variants.add(HlsVariant(pendingHeight, pendingBandwidth, url))
             pendingHeight = -1
             pendingBandwidth = 0L
