@@ -45,6 +45,8 @@ import com.anyfilm.app.data.RealtimeEvent
 import com.anyfilm.app.data.RealtimeHub
 import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.backend.SharedBackendClient
+import com.anyfilm.app.data.download.DownloadStorageManager
+import com.anyfilm.app.data.download.StorageOption
 import com.anyfilm.app.theme.Amber
 import com.anyfilm.app.theme.AppFontFamily
 import com.anyfilm.app.theme.EditorialType
@@ -63,6 +65,7 @@ import com.anyfilm.app.theme.TvCinemaStrokeMed
 import com.anyfilm.app.theme.TvCinemaSurface
 import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.friendlyErrorMessage
+import com.anyfilm.app.ui.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -117,8 +120,19 @@ fun TvProfileScreen(
     var loggingOut by remember { mutableStateOf(false) }
     var logoutError by remember { mutableStateOf<String?>(null) }
 
+    var storageOptions by remember { mutableStateOf(emptyList<StorageOption>()) }
+    var activeStorageId by remember { mutableStateOf("") }
+    var storageRefreshKey by remember { mutableStateOf(0) }
+
     val refreshFocus = remember { FocusRequester() }
     val logoutFocus = remember { FocusRequester() }
+
+    LaunchedEffect(storageRefreshKey) {
+        if (DownloadStorageManager.isSupported) {
+            storageOptions = runCatching { DownloadStorageManager.listOptions() }.getOrDefault(emptyList())
+            activeStorageId = runCatching { DownloadStorageManager.selectedId() }.getOrDefault("")
+        }
+    }
 
     // A session revoked from another device clears the session in RealtimeHub;
     // stop the remaining background work right away (App.kt's login poll then
@@ -250,6 +264,21 @@ fun TvProfileScreen(
                         }
                     },
                     modifier = Modifier.width(360.dp),
+                )
+            }
+            if (DownloadStorageManager.isSupported) {
+                Spacer(Modifier.height(22.dp))
+                TvStorageCard(
+                    options = storageOptions,
+                    selectedId = activeStorageId,
+                    onRefresh = { storageRefreshKey += 1 },
+                    onSelect = { option ->
+                        if (DownloadStorageManager.select(option.id)) {
+                            activeStorageId = DownloadStorageManager.selectedId()
+                            storageRefreshKey += 1
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -816,6 +845,261 @@ private fun TvSessionCard(
             style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 18.sp),
             color = TvCinemaMuted,
         )
+    }
+}
+
+// ── Storage management card (Internal + USB Flashdisk 1 & 2) ─────────────
+
+@Composable
+private fun TvStorageCard(
+    options: List<StorageOption>,
+    selectedId: String,
+    onRefresh: () -> Unit,
+    onSelect: (StorageOption) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(TvAccountCardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, TvAccountCardShape)
+            .padding(horizontal = 22.dp, vertical = 20.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Kelola Memori (Unduhan)",
+                    style = EditorialType.headlineSm.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
+                    color = TvFocusWhite,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Pilih lokasi penyimpanan untuk film offline (Internal atau Flashdisk USB)",
+                    style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                    color = TvCinemaMuted,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .tvClickable(
+                        shape = TvPillShape,
+                        focusScale = 1.07f,
+                        glowColor = TvFocusWhite,
+                        role = Role.Button,
+                        onClickLabel = "Muat ulang daftar penyimpanan",
+                        onClick = onRefresh,
+                    )
+                    .clip(TvPillShape)
+                    .background(TvCinemaCardRaised)
+                    .border(1.dp, TvCinemaStrokeMed, TvPillShape)
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Muat ulang",
+                    style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+                    color = TvFocusWhite,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TvCinemaStroke))
+        Spacer(Modifier.height(14.dp))
+
+        if (options.isEmpty()) {
+            Text(
+                text = "Memuat daftar penyimpanan…",
+                style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                color = TvCinemaMuted,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                options.forEach { option ->
+                    key(option.id) {
+                        TvStorageRow(
+                            option = option,
+                            isSelected = option.id == selectedId && option.isWritable,
+                            onSelect = { onSelect(option) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvStorageRow(
+    option: StorageOption,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasCapacity = option.totalBytes > 0L && option.freeBytes >= 0L
+    val usedFraction = if (hasCapacity) {
+        ((option.totalBytes - option.freeBytes).toFloat() / option.totalBytes.toFloat())
+            .coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val tileCode = when {
+        option.isPrimary -> "INT"
+        option.label.contains("Flashdisk", ignoreCase = true) -> "USB"
+        else -> "SD"
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvClickable(
+                shape = TvDeviceRowShape,
+                focusScale = 1.02f,
+                glowColor = if (isSelected) TvCinemaCrimson else TvFocusWhite,
+                role = Role.Button,
+                onClickLabel = "Pilih ${option.label}",
+                onClick = { if (option.isWritable) onSelect() },
+            )
+            .clip(TvDeviceRowShape)
+            .background(if (isSelected) TvCurrentRowFill else TvCinemaCardRaised)
+            .border(
+                width = 1.dp,
+                color = when {
+                    isSelected -> TvCinemaCrimson.copy(alpha = 0.60f)
+                    option.isWritable -> TvCinemaStroke
+                    else -> TvCinemaStroke.copy(alpha = 0.45f)
+                },
+                shape = TvDeviceRowShape,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(TvDeviceIconShape)
+                .background(if (isSelected) TvCinemaCrimsonSoft else TvCinemaCard),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = tileCode,
+                color = if (option.isWritable) TvFocusWhite else TvCinemaMuted,
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.8.sp,
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = option.label,
+                    style = EditorialType.headlineSm.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (option.isWritable) TvFocusWhite else TvCinemaMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isSelected) {
+                    val badgeShape = RoundedCornerShape(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .clip(badgeShape)
+                            .background(TvCinemaCrimsonSoft)
+                            .border(1.dp, TvCinemaCrimson.copy(alpha = 0.6f), badgeShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "AKTIF",
+                            color = TvFocusWhite,
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.8.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = option.subtitle,
+                style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                color = TvCinemaMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hasCapacity) {
+                Spacer(Modifier.height(8.dp))
+                val barColor = when {
+                    usedFraction >= 0.90f -> LiveRed
+                    isSelected -> TvCinemaCrimson
+                    else -> TvFocusWhite.copy(alpha = 0.78f)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(TvCinemaStroke),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(usedFraction)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(barColor),
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = "${formatBytes(option.freeBytes)} bebas dari ${formatBytes(option.totalBytes)}",
+                    style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                    color = TvCinemaMuted,
+                )
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        val pillBg = when {
+            isSelected -> TvCinemaCrimson
+            option.isWritable -> Color.White.copy(alpha = 0.08f)
+            else -> Color.White.copy(alpha = 0.04f)
+        }
+        val pillTextColor = when {
+            isSelected -> TvFocusWhite
+            option.isWritable -> TvFocusWhite
+            else -> TvCinemaMuted
+        }
+        val pillLabel = when {
+            isSelected -> "Aktif"
+            option.isWritable -> "Pilih"
+            else -> "Belum siap"
+        }
+        Box(
+            modifier = Modifier
+                .clip(TvPillShape)
+                .background(pillBg)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = pillLabel,
+                style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold),
+                color = pillTextColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 

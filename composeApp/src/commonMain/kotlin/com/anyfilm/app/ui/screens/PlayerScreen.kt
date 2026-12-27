@@ -411,7 +411,7 @@ fun PlayerScreen(
                 ep = resolveEp,
                 detailUrl = ex?.detailUrl,
             )
-            var ordered = resolved.streams
+            var ordered = resolved.streams.playableStreams()
             streams = ordered
             subtitleStreamIds = resolved.subtitleStreamIds
             val auto = ordered.autoStream(cellular)
@@ -419,7 +419,7 @@ fun PlayerScreen(
             // (avoids double-prepare flicker when DetailScreen already handed a fresh URL).
             val chosen = when {
                 streamUrl.isNotBlank() && ordered.any { it.url == streamUrl } ->
-                    ordered.first { it.url == streamUrl }
+                    ordered.firstOrNull { it.url == streamUrl }
                 autoQuality -> auto ?: ordered.firstOrNull()
                 else -> ordered.firstOrNull { it.url == streamUrl } ?: auto ?: ordered.firstOrNull()
             }
@@ -441,10 +441,10 @@ fun PlayerScreen(
                 }
             }
 
-            // 1080p discovery: if mobile/TV BFF only returned <=720p, probe the
-            // public web contract and resource mirrors in the background so 1080p
-            // appears in Quality/Resolusi without delaying initial playback.
-            if (ordered.none { it.resolution >= 1080 }) {
+            // Full resolution discovery: merge streams from BFF playInfo, web resolvePlay,
+            // and resourceMirrors whenever higher resolutions (up to 4K/2160p) are missing,
+            // without delaying initial playback.
+            if (ordered.none { it.resolution >= 2160 }) {
                 val extraWeb = runCatchingCancellable {
                     SharedMovieBoxWebClient.resolvePlay(
                         subjectId = subjectId,
@@ -464,30 +464,21 @@ fun PlayerScreen(
                         )
                     }.orEmpty()
                 }.getOrDefault(emptyList())
-                val extraMirrors = if (extraWeb.none { it.resolution >= 1080 }) {
-                    runCatchingCancellable {
-                        client.resourceMirrors(subjectId, se = resolveSe, ep = resolveEp)
-                            .map { it.toPlayStream() }
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                val extraPlayable = (extraWeb + extraMirrors).playableStreams()
-                if (extraPlayable.isNotEmpty()) {
-                    val mergedStreams = (ordered + extraPlayable)
-                        .distinctBy { if (it.resolution > 0) "r${it.resolution}:${if (it.isH264) 1 else 0}" else it.url }
-                        .sortedWith(
-                            compareByDescending<PlayStream> { if (it.isH264) 1 else 0 }
-                                .thenByDescending { it.resolution },
-                        )
-                        .distinctBy { if (it.resolution > 0) "r${it.resolution}" else it.url }
-                    ordered = mergedStreams
-                    streams = mergedStreams
-                    if (streamUrl.isBlank()) {
-                        val fallbackChoice = mergedStreams.autoStream(cellular) ?: mergedStreams.firstOrNull()
-                        if (fallbackChoice != null && fallbackChoice.url.isNotBlank()) {
-                            streamUrl = fallbackChoice.url
-                            streamCookie = fallbackChoice.signCookie.ifBlank { request.cookie }
+                val extraMirrors = runCatchingCancellable {
+                    client.resourceMirrors(subjectId, se = resolveSe, ep = resolveEp)
+                        .map { it.toPlayStream() }
+                }.getOrDefault(emptyList())
+                if (extraWeb.isNotEmpty() || extraMirrors.isNotEmpty()) {
+                    val mergedStreams = (ordered + extraWeb + extraMirrors).playableStreams()
+                    if (mergedStreams.isNotEmpty()) {
+                        ordered = mergedStreams
+                        streams = mergedStreams
+                        if (streamUrl.isBlank()) {
+                            val fallbackChoice = mergedStreams.autoStream(cellular) ?: mergedStreams.firstOrNull()
+                            if (fallbackChoice != null && fallbackChoice.url.isNotBlank()) {
+                                streamUrl = fallbackChoice.url
+                                streamCookie = fallbackChoice.signCookie.ifBlank { request.cookie }
+                            }
                         }
                     }
                 }
@@ -663,7 +654,9 @@ fun PlayerScreen(
     LaunchedEffect(showEpisodes) {
         if (!showEpisodes) return@LaunchedEffect
         val index = episodeNumbers.indexOf(currentEp)
-        if (index >= 0) episodeListState.scrollToItem(index)
+        if (index in episodeNumbers.indices) {
+            runCatchingCancellable { episodeListState.scrollToItem(index) }
+        }
     }
 
     // Switching quality (or resuming from history/handoff) waits until the media
@@ -750,8 +743,8 @@ fun PlayerScreen(
             val index = streams.indexOfFirst { it.url == current }
             when {
                 streams.isEmpty() -> null
-                index < 0 -> streams.first()
-                else -> streams[(index + 1) % streams.size]
+                index < 0 -> streams.firstOrNull()
+                else -> streams.getOrNull((index + 1) % streams.size)
             }
         }
         if (next == null || next.url == current) {
@@ -1240,7 +1233,7 @@ fun PlayerScreen(
                 url = streamUrl,
                 modifier = Modifier.fillMaxSize(),
                 controller = controller,
-                subtitleText = cues.cueAt(controller.state.positionMs - subtitleOffsetMs)?.text,
+                subtitleText = cues.cueAt((controller.state.positionMs - subtitleOffsetMs).coerceAtLeast(0L))?.text,
                 subtitleStyle = subtitleStyle,
             )
             if (buffering) {
@@ -1388,7 +1381,9 @@ fun PlayerScreen(
                 if (duration > 0) {
                     Slider(
                         value = (controller.state.positionMs.toFloat() / duration).coerceIn(0f, 1f),
-                        onValueChange = { fraction -> controller.seekTo((fraction * duration).toLong()) },
+                        onValueChange = { fraction ->
+                            controller.seekTo((fraction.coerceIn(0f, 1f) * duration).toLong().coerceIn(0L, duration))
+                        },
                         modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm),
                     )
                 } else {
@@ -1453,24 +1448,31 @@ fun PlayerScreen(
             }
 
             if (streams.isNotEmpty()) {
+                val explicitStreams = streams
+                    .filterNot { it.format.equals("Auto", ignoreCase = true) }
+                    .distinctBy { it.url }
+                val adaptiveAutoStream = streams.firstOrNull { it.format.equals("Auto", ignoreCase = true) }
                 Spacer(Modifier.height(Spacing.lg))
                 SectionEyebrow("Quality")
                 Spacer(Modifier.height(Spacing.md))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    if (streams.size > 1) item {
+                    if (streams.size > 1 || adaptiveAutoStream != null) item(key = "quality_auto") {
                         ChoicePill("Auto", selected = autoQuality) {
                             autoQuality = true
+                            preferredHeight = 0
                             controller.setPreferredResolution(if (cellular) 480 else 720)
-                            streams.autoStream(cellular)?.let { target ->
-                                if (target.url != streamUrl) {
-                                    pendingSeekMs = controller.state.positionMs
-                                    streamUrl = target.url
-                                    streamCookie = target.signCookie.ifBlank { request.cookie }
-                                }
+                            val target = adaptiveAutoStream ?: streams.autoStream(cellular)
+                            if (target != null && target.url != streamUrl) {
+                                val resumePos = controller.state.positionMs.takeIf { it > 0L }
+                                    ?: lastPositionMs.takeIf { it > 0L }
+                                    ?: pendingSeekMs
+                                if (resumePos > 0L) pendingSeekMs = resumePos
+                                streamUrl = target.url
+                                streamCookie = target.signCookie.ifBlank { request.cookie }
                             }
                         }
                     }
-                    items(streams, key = { it.url }) { stream ->
+                    items(explicitStreams, key = { it.url }) { stream ->
                         val label = stream.label + if (!stream.isH264 && stream.codecName.isNotBlank()) {
                             " ${stream.codecName.uppercase()}"
                         } else {
@@ -1479,14 +1481,18 @@ fun PlayerScreen(
                         ChoicePill(label, selected = !autoQuality && stream.url == streamUrl) {
                             if (stream.url != streamUrl) {
                                 autoQuality = false
+                                preferredHeight = stream.resolution
                                 controller.setPreferredResolution(stream.resolution)
-                                pendingSeekMs = controller.state.positionMs
+                                val resumePos = controller.state.positionMs.takeIf { it > 0L }
+                                    ?: lastPositionMs.takeIf { it > 0L }
+                                    ?: pendingSeekMs
+                                if (resumePos > 0L) pendingSeekMs = resumePos
                                 streamUrl = stream.url
                                 streamCookie = stream.signCookie.ifBlank { request.cookie }
                                 val subjectId = activeSubjectId
                                 scope.launch {
                                     if (subjectId != null) {
-                                        val extra = runCatching {
+                                        val extra = runCatchingCancellable {
                                             SharedMovieBoxClient.subtitleTracks(
                                                 subjectId = subjectId,
                                                 resourceId = activeResourceId,
@@ -1503,24 +1509,35 @@ fun PlayerScreen(
                 }
             }
 
-            val availableHeights = (
+            val discoveredHeights = (
                 seasonResolutions +
                     hlsVariants.map { it.height } +
-                    streams.mapNotNull { it.resolution.takeIf { r -> r > 0 } } +
-                    listOf(480, 720, 1080)
-                ).distinct().sorted()
+                    streams.mapNotNull { it.resolution.takeIf { r -> r > 0 } }
+                ).filter { it > 0 }.distinct().sortedDescending()
+            val availableHeights = discoveredHeights.ifEmpty { listOf(1080, 720, 480, 360) }
             Spacer(Modifier.height(Spacing.lg))
             SectionEyebrow("Resolusi")
             Spacer(Modifier.height(Spacing.md))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                item {
+                item(key = "res_auto") {
                     ChoicePill("Auto", selected = preferredHeight == 0) {
                         preferredHeight = 0
+                        autoQuality = true
                         controller.setPreferredResolution(if (cellular) 480 else 720)
+                        val target = streams.firstOrNull { it.format.equals("Auto", ignoreCase = true) }
+                            ?: streams.autoStream(cellular)
+                        if (target != null && target.url != streamUrl) {
+                            val resumePos = controller.state.positionMs.takeIf { it > 0L }
+                                ?: lastPositionMs.takeIf { it > 0L }
+                                ?: pendingSeekMs
+                            if (resumePos > 0L) pendingSeekMs = resumePos
+                            streamUrl = target.url
+                            streamCookie = target.signCookie.ifBlank { request.cookie }
+                        }
                     }
                 }
                 items(availableHeights, key = { it }) { height ->
-                    ChoicePill("${height}p", selected = preferredHeight == height) {
+                    ChoicePill(formatResolutionLabel(height), selected = preferredHeight == height) {
                         preferredHeight = height
                         autoQuality = false
                         controller.setPreferredResolution(height)
@@ -1528,14 +1545,17 @@ fun PlayerScreen(
                         // or an explicit HLS variant URL when adaptive.
                         val matchingStream = streams.firstOrNull { it.resolution == height && it.url != streamUrl }
                         val matchingVariant = hlsVariants.firstOrNull { it.height == height && it.url != streamUrl }
+                        val resumePos = controller.state.positionMs.takeIf { it > 0L }
+                            ?: lastPositionMs.takeIf { it > 0L }
+                            ?: pendingSeekMs
                         when {
                             matchingStream != null -> {
-                                pendingSeekMs = controller.state.positionMs.takeIf { it > 0L } ?: lastPositionMs
+                                if (resumePos > 0L) pendingSeekMs = resumePos
                                 streamUrl = matchingStream.url
                                 streamCookie = matchingStream.signCookie.ifBlank { request.cookie }
                             }
                             matchingVariant != null -> {
-                                pendingSeekMs = controller.state.positionMs.takeIf { it > 0L } ?: lastPositionMs
+                                if (resumePos > 0L) pendingSeekMs = resumePos
                                 streamUrl = matchingVariant.url
                             }
                         }
@@ -1629,11 +1649,12 @@ fun PlayerScreen(
             }
 
             if (dubs.isNotEmpty()) {
+                val distinctDubs = dubs.distinctBy { it.subjectId }
                 Spacer(Modifier.height(Spacing.lg))
                 SectionEyebrow("Audio / Dubbing")
                 Spacer(Modifier.height(Spacing.md))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    items(dubs, key = { it.subjectId }) { dub ->
+                    items(distinctDubs, key = { it.subjectId }) { dub ->
                         ChoicePill(dub.label, selected = dub.subjectId == activeSubjectId) {
                             if (dub.subjectId != activeSubjectId) {
                                 activeSubjectId = dub.subjectId
@@ -2559,6 +2580,12 @@ private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T
     } catch (error: Throwable) {
         Result.failure(error)
     }
+
+private fun formatResolutionLabel(height: Int): String = when {
+    height >= 2160 -> "4K / ${height}p"
+    height > 0 -> "${height}p"
+    else -> "Auto"
+}
 
 private fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)

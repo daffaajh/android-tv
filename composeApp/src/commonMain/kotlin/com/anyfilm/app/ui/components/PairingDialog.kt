@@ -3,9 +3,13 @@ package com.anyfilm.app.ui.components
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,13 +19,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyfilm.app.data.backend.BackendException
 import com.anyfilm.app.data.backend.SharedBackendClient
@@ -55,16 +68,31 @@ private const val PAIRING_DONE_HOLD_MS = 1_200L
 /** Deep-link prefix encoded inside the TV's QR payload. */
 private const val PAIRING_URI_PREFIX = "anyfilm://pair"
 
+/** Maximum TV name length accepted by the backend. */
+private const val MAX_TV_NAME_LEN = 60
+
+private val TV_NAME_PRESETS = listOf(
+    "TV Ruang Tamu",
+    "TV Kamar Tidur",
+    "TV Keluarga",
+    "STB TV",
+)
+
+private enum class PairingStep {
+    Scan,
+    Setup,
+    Done,
+}
+
 /**
  * TV pairing dialog, phone side only.
  *
  * Pairing is always initiated on the TV: the TV displays its QR and this dialog
- * scans that QR with the camera, then binds the TV to the signed-in account via
- * [SharedBackendClient.completePairing]. A phone can never create a pairing session
- * or show a code for another device.
+ * scans that QR with the camera, moves the TV into interactive setup mode via
+ * [SharedBackendClient.scanPairing], lets the user name the TV, and finalizes
+ * binding via [SharedBackendClient.completePairing].
  *
- * If the camera is unavailable, permission is denied, or the QR cannot be read,
- * the dialog shows a clear notice + retry button — NO option to type a code.
+ * Strictly QR-only — NO option to type a pairing code.
  */
 @Composable
 fun PairingDialog(
@@ -76,14 +104,25 @@ fun PairingDialog(
     val loggedIn = client.isLoggedIn
     val scope = rememberCoroutineScope()
 
+    var step by remember { mutableStateOf(PairingStep.Scan) }
     var busy by remember { mutableStateOf(false) }
-    var done by remember { mutableStateOf(false) }
+    var scannedToken by remember { mutableStateOf<String?>(null) }
+    var tvName by remember { mutableStateOf("TV Ruang Tamu") }
     var pairedName by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var scanResetKey by remember { mutableIntStateOf(0) }
 
-    /** Sends [qrToken] to the backend and binds the TV that owns it to this account. */
-    fun connect(qrToken: String) {
-        if (busy || done) return
+    fun resetToScan() {
+        step = PairingStep.Scan
+        busy = false
+        scannedToken = null
+        error = null
+        scanResetKey += 1
+    }
+
+    /** Step 1: Notify backend that QR was scanned so TV enters Setup mode. */
+    fun beginSetup(qrToken: String) {
+        if (busy || step != PairingStep.Scan) return
         val token = qrToken.trim()
         if (token.length !in 16..128) {
             error = "QR TV tidak valid. Scan ulang QR yang tampil di layar TV."
@@ -93,7 +132,7 @@ fun PairingDialog(
         error = null
         scope.launch {
             try {
-                val result = client.completePairing(token)
+                val result = client.scanPairing(token)
                 if (result.status == "failed" || result.status == "expired") {
                     error = result.error?.takeIf { it.isNotBlank() } ?: if (result.status == "expired") {
                         "Sesi pairing sudah kedaluwarsa. Minta TV menampilkan QR baru."
@@ -101,8 +140,46 @@ fun PairingDialog(
                         "Pairing gagal. Coba lagi."
                     }
                 } else {
-                    pairedName = result.deviceName?.takeIf { it.isNotBlank() }
-                    done = true
+                    scannedToken = token
+                    tvName = result.deviceName
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.take(MAX_TV_NAME_LEN)
+                        ?: "TV Ruang Tamu"
+                    step = PairingStep.Setup
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                error = when (e) {
+                    is BackendException -> e.message?.takeIf { it.isNotBlank() } ?: "Gagal memindai QR TV. Coba lagi."
+                    else -> friendlyErrorMessage(e.message.orEmpty())
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Step 2: Save custom TV name and complete pairing. */
+    fun finalizePairing() {
+        val token = scannedToken ?: return
+        val cleanName = tvName.trim().take(MAX_TV_NAME_LEN)
+        if (busy || step != PairingStep.Setup || cleanName.isEmpty()) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val result = client.completePairing(token, tvName = cleanName)
+                if (result.status == "failed" || result.status == "expired") {
+                    error = result.error?.takeIf { it.isNotBlank() } ?: if (result.status == "expired") {
+                        "Sesi pairing sudah kedaluwarsa. Scan ulang QR di TV."
+                    } else {
+                        "Gagal menyimpan nama TV. Coba lagi."
+                    }
+                } else {
+                    pairedName = result.deviceName?.takeIf { it.isNotBlank() } ?: cleanName
+                    step = PairingStep.Done
                     delay(PAIRING_DONE_HOLD_MS)
                     onPaired(pairedName)
                 }
@@ -121,16 +198,16 @@ fun PairingDialog(
 
     /** Handles one decoded QR payload from the camera. */
     fun handleScanned(payload: String) {
-        // While connecting, after success, or while an error banner is shown
-        // (waiting for "Scan lagi") the camera frames are ignored.
-        if (busy || done || error != null) return
+        if (busy || step != PairingStep.Scan || error != null) return
         val token = parsePairingQrToken(payload)
         if (token == null) {
             error = "QR yang dipindai bukan QR pairing AnyFilm. Scan QR yang tampil di layar TV."
             return
         }
-        connect(token)
+        beginSetup(token)
     }
+
+    val done = step == PairingStep.Done
 
     AlertDialog(
         onDismissRequest = {
@@ -144,6 +221,7 @@ fun PairingDialog(
                 text = when {
                     isTv -> "Pairing TV"
                     done -> "TV terhubung"
+                    step == PairingStep.Setup -> "Siapkan TV"
                     else -> "Pairing ke TV"
                 },
                 style = EditorialType.headlineSm,
@@ -188,21 +266,162 @@ fun PairingDialog(
                         DoneBadge()
                         Spacer(Modifier.height(Spacing.md))
                         Text(
-                            text = "TV terhubung",
+                            text = "TV '${pairedName ?: "TV"}' terhubung!",
                             style = EditorialType.headlineSm,
                             color = TextHeadline,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(Spacing.xxs))
                         Text(
-                            text = pairedName?.let { "$it sudah masuk dengan akun ini dan siap menerima tontonan." }
-                                ?: "TV sudah masuk dengan akun ini dan siap menerima tontonan.",
+                            text = "TV sudah masuk dengan akun ini dan siap menerima tontonan.",
                             style = EditorialType.caption,
                             color = TextSecondary,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(Spacing.md))
                         PairingProgressBar(progress = 100)
+                    }
+
+                    step == PairingStep.Setup -> {
+                        // Confirmation pill
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Success.copy(alpha = 0.14f))
+                                .border(1.dp, Success.copy(alpha = 0.4f), CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Success),
+                            )
+                            Text(
+                                text = "QR terhubung — TV dalam mode setup",
+                                style = EditorialType.caption,
+                                color = Success,
+                            )
+                        }
+
+                        Spacer(Modifier.height(Spacing.md))
+                        PairingProgressBar(progress = 50)
+                        Spacer(Modifier.height(Spacing.md))
+
+                        OutlinedTextField(
+                            value = tvName,
+                            onValueChange = { tvName = it.take(MAX_TV_NAME_LEN) },
+                            label = { Text("Nama TV", style = EditorialType.caption) },
+                            placeholder = { Text("Contoh: TV Ruang Tamu", style = EditorialType.bodySm) },
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = TextHeadline,
+                                unfocusedTextColor = TextHeadline,
+                                disabledTextColor = TextSecondary,
+                                focusedBorderColor = JazeeraOrange,
+                                unfocusedBorderColor = Graphite,
+                                focusedLabelColor = JazeeraOrange,
+                                unfocusedLabelColor = TextSecondary,
+                                cursorColor = JazeeraOrange,
+                            ),
+                        )
+
+                        Spacer(Modifier.height(Spacing.sm))
+
+                        // Quick 1-tap preset chips (2x2 grid)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TV_NAME_PRESETS.chunked(2).forEach { rowPresets ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rowPresets.forEach { preset ->
+                                        val selected = tvName.trim().equals(preset, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    if (selected) JazeeraOrange.copy(alpha = 0.18f)
+                                                    else Ink,
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (selected) JazeeraOrange else Graphite,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                )
+                                                .tvClickable(enabled = !busy, focusScale = 1.03f) {
+                                                    tvName = preset
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = preset,
+                                                style = EditorialType.caption,
+                                                color = if (selected) TextHeadline else TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val setupError = error
+                        if (setupError != null) {
+                            Spacer(Modifier.height(Spacing.sm))
+                            Text(
+                                text = setupError,
+                                style = EditorialType.caption,
+                                color = LiveRed,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+
+                        Spacer(Modifier.height(Spacing.md))
+
+                        Button(
+                            onClick = { finalizePairing() },
+                            enabled = !busy && tvName.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = JazeeraOrange,
+                                contentColor = Ink,
+                                disabledContainerColor = Graphite,
+                                disabledContentColor = TextSecondary,
+                            ),
+                        ) {
+                            Text(
+                                text = if (busy) "Menyimpan…" else "Simpan & Hubungkan TV",
+                                style = EditorialType.button,
+                            )
+                        }
+
+                        Spacer(Modifier.height(Spacing.xs))
+
+                        OutlinedButton(
+                            onClick = { resetToScan() },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Graphite),
+                        ) {
+                            Text(
+                                text = "Scan ulang",
+                                style = EditorialType.button,
+                                color = TextSecondary,
+                            )
+                        }
                     }
 
                     else -> {
@@ -220,10 +439,12 @@ fun PairingDialog(
                                 .background(Ink),
                             contentAlignment = Alignment.Center,
                         ) {
-                            QrScannerView(
-                                modifier = Modifier.fillMaxSize(),
-                                onQrScanned = { payload -> handleScanned(payload) },
-                            )
+                            key(scanResetKey) {
+                                QrScannerView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    onQrScanned = { payload -> handleScanned(payload) },
+                                )
+                            }
                             if (busy) {
                                 Box(
                                     modifier = Modifier
@@ -239,7 +460,7 @@ fun PairingDialog(
                                         )
                                         Spacer(Modifier.height(Spacing.sm))
                                         Text(
-                                            text = "Menghubungkan TV…",
+                                            text = "Menyiapkan TV…",
                                             style = EditorialType.bodySm,
                                             color = TextHeadline,
                                         )
@@ -258,11 +479,11 @@ fun PairingDialog(
                             )
                             Spacer(Modifier.height(Spacing.sm))
                             DarkPill("Scan lagi") {
-                                error = null
+                                resetToScan()
                             }
                         } else if (!busy) {
                             Text(
-                                text = "Arahkan kamera ke QR di layar TV. TV akan otomatis terhubung ke akun ini.",
+                                text = "Arahkan kamera ke QR di layar TV untuk mulai memberi nama dan menghubungkan TV.",
                                 style = EditorialType.caption,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center,

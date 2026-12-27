@@ -448,15 +448,32 @@ class BackendClient {
         return BackendJson.decodeFromString(PairingStatus.serializer(), response.bodyAsText())
     }
 
+    /** Phone side: marks the TV QR session as scanned and moves the TV into interactive setup mode. */
+    suspend fun scanPairing(
+        qrToken: String,
+        deviceName: String = defaultDeviceName(),
+    ): PairingStatus {
+        val response = call(HttpMethod.Post, "/v1/pairing/scan", buildJsonObject {
+            put("qrToken", qrToken.trim())
+            put("deviceName", deviceName.take(60))
+        })
+        return BackendJson.decodeFromString(PairingStatus.serializer(), response.bodyAsText())
+    }
+
     /** Phone side: binds the TV that owns [qrToken] (scanned from its QR) to this account. */
     suspend fun completePairing(
         qrToken: String,
+        tvName: String? = null,
         deviceName: String = defaultDeviceName(),
     ): PairingStatus {
         val response = call(HttpMethod.Post, "/v1/pairing/complete", buildJsonObject {
             // Opaque, case-sensitive token: never uppercase or transform it.
             put("qrToken", qrToken.trim())
             put("deviceName", deviceName.take(60))
+            val cleanTvName = tvName?.trim().orEmpty()
+            if (cleanTvName.isNotEmpty()) {
+                put("tvName", cleanTvName.take(60))
+            }
         })
         return BackendJson.decodeFromString(PairingStatus.serializer(), response.bodyAsText())
     }

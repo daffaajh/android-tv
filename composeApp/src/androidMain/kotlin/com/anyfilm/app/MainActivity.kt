@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.anyfilm.app.data.attachNotificationActivity
 import com.anyfilm.app.theme.CanvasDark
 
@@ -31,11 +32,15 @@ class MainActivity : ComponentActivity() {
         )
         attachNotificationActivity(this)
         setContent {
+            val fullscreen = isFullscreenActive
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(CanvasDark)
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
+                    .background(if (fullscreen) Color.Black else CanvasDark)
+                    .then(
+                        if (fullscreen) Modifier
+                        else Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+                    ),
             ) {
                 App()
             }

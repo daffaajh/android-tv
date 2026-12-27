@@ -113,6 +113,7 @@ fun TvPairingScreen(
     var progress by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
+    var configuring by remember { mutableStateOf(false) }
     var doneName by remember { mutableStateOf<String?>(null) }
     var renewing by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
@@ -129,6 +130,7 @@ fun TvPairingScreen(
         session = null
         error = null
         done = false
+        configuring = false
         doneName = null
         renewing = false
         progress = 0
@@ -139,6 +141,7 @@ fun TvPairingScreen(
                 // Auto-renew: never tight-loop, always wait before asking for
                 // a fresh session and tell the viewer why the QR is changing.
                 session = null
+                configuring = false
                 renewing = true
                 progress = 0
                 statusText = "QR kedaluwarsa — membuat QR baru…"
@@ -166,7 +169,7 @@ fun TvPairingScreen(
             var renewNeeded = false
             while (!renewNeeded) {
                 delay(TV_PAIRING_POLL_MS)
-                if (renewMargin > 0) {
+                if (renewMargin > 0 && !configuring) {
                     val elapsed = startedAt.elapsedNow().inWholeSeconds
                     val remaining = expiresIn.toLong() - elapsed
                     if (remaining <= renewMargin.toLong()) {
@@ -194,10 +197,12 @@ fun TvPairingScreen(
                         }
                         if (!adopted) {
                             session = null
+                            configuring = false
                             error = MSG_HANDOFF_INCOMPLETE
                             statusText = ""
                             return@LaunchedEffect
                         }
+                        configuring = false
                         progress = 100
                         doneName = status.completedByName ?: status.deviceName
                         statusText = "Terhubung"
@@ -206,11 +211,18 @@ fun TvPairingScreen(
                         currentOnPaired(doneName)
                         return@LaunchedEffect
                     }
+                    "configuring" -> {
+                        configuring = true
+                        statusText = "Menunggu konfirmasi nama TV dari HP…"
+                        if (progress < 50) progress = 50
+                    }
                     "expired" -> {
+                        configuring = false
                         renewNeeded = true
                     }
                     "failed" -> {
                         session = null
+                        configuring = false
                         error = MSG_PAIRING_FAILED
                         statusText = ""
                         return@LaunchedEffect
@@ -219,7 +231,10 @@ fun TvPairingScreen(
                         statusText = "Menyelesaikan…"
                         if (progress < 80) progress = 80
                     }
-                    else -> statusText = "Menunggu HP scan QR…"
+                    else -> {
+                        configuring = false
+                        statusText = "Menunggu HP scan QR…"
+                    }
                 }
             }
             if (renewNeeded) {
@@ -361,11 +376,15 @@ fun TvPairingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                QrPanel(
-                    session = session,
-                    done = done,
-                    failed = hasError,
-                )
+                if (configuring && !done && !hasError) {
+                    TvSetupPanel()
+                } else {
+                    QrPanel(
+                        session = session,
+                        done = done,
+                        failed = hasError,
+                    )
+                }
                 Spacer(Modifier.width(52.dp))
                 Column(modifier = Modifier.widthIn(min = 440.dp, max = 540.dp)) {
                     StatusChip(
@@ -374,6 +393,7 @@ fun TvPairingScreen(
                         label = when {
                             hasError -> "GAGAL"
                             done -> "TERHUBUNG"
+                            configuring -> "SETUP DI HP"
                             renewing -> "MEMPERBARUI QR"
                             session == null -> "MENYIAPKAN QR"
                             else -> "MENUNGGU HP"
@@ -384,6 +404,7 @@ fun TvPairingScreen(
                         text = when {
                             done -> "Terhubung"
                             hasError -> "Koneksi terputus"
+                            configuring -> "Menyiapkan TV…"
                             else -> "Pindai QR dari HP"
                         },
                         color = TvFocusWhite,
@@ -423,6 +444,15 @@ fun TvPairingScreen(
                                 },
                             )
                         }
+                        configuring -> {
+                            Text(
+                                text = "HP sudah terhubung. Beri nama TV ini di HP Anda lalu ketuk Simpan untuk menyelesaikan.",
+                                color = TvCinemaMuted,
+                                fontFamily = AppFontFamily,
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp,
+                            )
+                        }
                         else -> {
                             Text(
                                 text = "Buka AnyFilm di HP yang sudah login, lalu pindai QR ini.",
@@ -434,7 +464,7 @@ fun TvPairingScreen(
                             Spacer(Modifier.height(18.dp))
                             InstructionStep("1", "Buka AnyFilm di HP → ketuk email/akun → Perangkat")
                             InstructionStep("2", "Pilih “Pairing ke TV” lalu scan QR ini")
-                            InstructionStep("3", "TV otomatis masuk ke beranda")
+                            InstructionStep("3", "Beri nama TV di HP lalu ketuk Simpan")
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 text = "Pairing hanya bisa dari HP yang sudah login.",
@@ -481,6 +511,133 @@ fun TvPairingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+/**
+ * Sleek obsidian cinema setup card shown on the TV once the phone has scanned
+ * the QR and is naming the TV (`status == "configuring"`).
+ */
+@Composable
+private fun TvSetupPanel() {
+    val cardShape = RoundedCornerShape(24.dp)
+    val transition = rememberInfiniteTransition(label = "tv-setup-ring")
+    val outerScale by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "tv-setup-outer-scale",
+    )
+    val outerAlpha by transition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "tv-setup-outer-alpha",
+    )
+
+    Box(
+        modifier = Modifier
+            .size(QrCardSize)
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.5.dp, TvCinemaStrokeMed, cardShape)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(TvCinemaCrimson.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.5f, size.height * 0.44f),
+                        radius = size.width * 0.56f,
+                    ),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier.size(152.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(144.dp)
+                        .graphicsLayer {
+                            scaleX = outerScale
+                            scaleY = outerScale
+                            alpha = outerAlpha
+                        }
+                        .border(2.dp, TvCinemaCrimson, CircleShape),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(112.dp)
+                        .border(1.5.dp, TvFocusWhite.copy(alpha = 0.35f), CircleShape)
+                        .background(TvCinemaCardRaised, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(2.dp, TvFocusWhite, RoundedCornerShape(6.dp))
+                                .background(TvCinemaInk),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Success),
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(TvFocusWhite.copy(alpha = 0.8f)),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = "MODE SETUP",
+                color = TvFocusWhite,
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 15.sp,
+                letterSpacing = 2.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Success),
+                )
+                Text(
+                    text = "HP TERHUBUNG",
+                    color = Success,
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.2.sp,
+                )
+            }
         }
     }
 }

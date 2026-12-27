@@ -54,8 +54,10 @@ import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.AppUpdateInfo
 import com.anyfilm.app.data.backend.BackendException
 import com.anyfilm.app.data.backend.SharedBackendClient
+import com.anyfilm.app.data.download.DownloadStorageManager
 import com.anyfilm.app.data.download.DownloadStore
 import com.anyfilm.app.data.download.PlatformFiles
+import com.anyfilm.app.data.download.StorageOption
 import com.anyfilm.app.data.network.DOH_PROVIDER_STORAGE_KEY
 import com.anyfilm.app.data.network.DohProvider
 import com.anyfilm.app.data.network.dnsProviders
@@ -158,7 +160,14 @@ fun ProfileScreen(
     var confirmClearDownloads by remember { mutableStateOf(false) }
 
     var freeBytes by remember { mutableStateOf(-1L) }
-    LaunchedEffect(entries.size, active.size) {
+    var storageOptions by remember { mutableStateOf(emptyList<StorageOption>()) }
+    var activeStorageId by remember { mutableStateOf("") }
+    var storageRefreshKey by remember { mutableStateOf(0) }
+    LaunchedEffect(entries.size, active.size, storageRefreshKey) {
+        if (DownloadStorageManager.isSupported) {
+            storageOptions = runCatching { DownloadStorageManager.listOptions() }.getOrDefault(emptyList())
+            activeStorageId = runCatching { DownloadStorageManager.selectedId() }.getOrDefault("")
+        }
         freeBytes = runCatching { PlatformFiles.freeSpace() }.getOrDefault(-1L)
     }
 
@@ -432,6 +441,22 @@ fun ProfileScreen(
         )
         SettingRow("Pemutar", "Media3 ExoPlayer")
         SettingRow("Pindah perangkat", "Perangkat online · dukungan TV")
+
+        // ── Kelola Memori ──────────────────────────────────────────────────
+        if (DownloadStorageManager.isSupported) {
+            SmallSectionLabel("Kelola Memori")
+            StorageManagerSection(
+                options = storageOptions,
+                selectedId = activeStorageId,
+                onRefresh = { storageRefreshKey += 1 },
+                onSelect = { option ->
+                    if (DownloadStorageManager.select(option.id)) {
+                        activeStorageId = DownloadStorageManager.selectedId()
+                        storageRefreshKey += 1
+                    }
+                },
+            )
+        }
 
         // ── Info Penyimpanan ───────────────────────────────────────────────
         SmallSectionLabel("Info Penyimpanan")
@@ -1463,4 +1488,195 @@ private fun AccountTextField(
             }
         },
     )
+}
+
+/**
+ * Obsidian Cinema card section for picking where offline downloads are stored
+ * (internal storage, MicroSD card, or USB flash drives).
+ */
+@Composable
+private fun StorageManagerSection(
+    options: List<StorageOption>,
+    selectedId: String,
+    onRefresh: () -> Unit,
+    onSelect: (StorageOption) -> Unit,
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    val itemShape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, cardShape)
+            .padding(Spacing.md),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Penyimpanan Unduhan",
+                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                    color = TvFocusWhite,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Pilih memori untuk menyimpan film offline",
+                    style = EditorialType.caption,
+                    color = TvCinemaMuted,
+                )
+            }
+            Spacer(Modifier.width(Spacing.sm))
+            DarkPill("Muat ulang", onClick = onRefresh)
+        }
+
+        if (options.isEmpty()) {
+            Text(
+                text = "Memuat daftar penyimpanan…",
+                style = EditorialType.caption,
+                color = TvCinemaMuted,
+                modifier = Modifier.padding(vertical = Spacing.xs),
+            )
+        } else {
+            options.forEach { option ->
+                val isSelected = option.id == selectedId && option.isWritable
+                val hasCapacity = option.totalBytes > 0L && option.freeBytes >= 0L
+                val usedFraction = if (hasCapacity) {
+                    ((option.totalBytes - option.freeBytes).toFloat() / option.totalBytes.toFloat())
+                        .coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape)
+                        .background(if (isSelected) TvCinemaCrimsonSoft else TvCinemaCardRaised)
+                        .border(
+                            width = 1.dp,
+                            color = when {
+                                isSelected -> TvCinemaCrimson.copy(alpha = 0.65f)
+                                option.isWritable -> TvCinemaStroke
+                                else -> TvCinemaStroke.copy(alpha = 0.5f)
+                            },
+                            shape = itemShape,
+                        )
+                        .tvClickable(
+                            shape = itemShape,
+                            enabled = option.isWritable,
+                            focusScale = 1.01f,
+                            onClickLabel = "Pilih ${option.label}",
+                        ) {
+                            if (option.isWritable) onSelect(option)
+                        }
+                        .padding(Spacing.md),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = option.label,
+                                style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                                color = if (option.isWritable) TvFocusWhite else TvCinemaMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = option.subtitle,
+                                style = EditorialType.caption,
+                                color = if (option.isWritable) TvCinemaMuted else Slate,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(Spacing.sm))
+                        when {
+                            isSelected -> {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(TvCinemaCrimson)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "Aktif",
+                                        style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+                                        color = TvFocusWhite,
+                                    )
+                                }
+                            }
+                            !option.isWritable -> {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(TvCinemaCard)
+                                        .border(1.dp, TvCinemaStroke, RoundedCornerShape(percent = 50))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "Belum siap",
+                                        style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TvCinemaMuted,
+                                    )
+                                }
+                            }
+                            else -> {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(TvCinemaGlassLight)
+                                        .border(1.dp, TvCinemaStrokeMed, RoundedCornerShape(percent = 50))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "Pilih",
+                                        style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TvFocusWhite,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasCapacity) {
+                        Spacer(Modifier.height(Spacing.sm))
+                        val barColor = when {
+                            usedFraction >= 0.90f -> LiveRed
+                            isSelected -> TvCinemaCrimson
+                            else -> TvFocusWhite.copy(alpha = 0.75f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(percent = 50))
+                                .background(TvCinemaStroke),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(usedFraction)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(barColor),
+                            )
+                        }
+                        Spacer(Modifier.height(Spacing.xs))
+                        Text(
+                            text = "${formatBytes(option.freeBytes)} bebas dari ${formatBytes(option.totalBytes)}",
+                            style = EditorialType.caption,
+                            color = TvCinemaMuted,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

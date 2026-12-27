@@ -46,7 +46,7 @@ private const val NO_VIDEO_CAP = Int.MAX_VALUE
 private const val MAX_AUTO_RETRIES = 3
 private const val RETRY_BASE_DELAY_MS = 900L
 private const val HTTP_CONNECT_TIMEOUT_MS = 15_000
-private const val HTTP_READ_TIMEOUT_MS = 20_000
+private const val HTTP_READ_TIMEOUT_MS = 15_000
 private const val DEFAULT_MEDIA_USER_AGENT =
     "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
 
@@ -74,14 +74,19 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     internal val player: ExoPlayer = ExoPlayer.Builder(appContext)
         .setLoadControl(
-            // Faster start + rebuffer recovery than ExoPlayer's 50s defaults,
-            // and a smaller max buffer for low-RAM STB/TV devices.
+            // Fast 1.5s startup + 3s rebuffer recovery, generous 20s-60s buffer
+            // for smooth playback, and 10s back-buffer for instant -10s rewind.
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 15_000,
-                    /* maxBufferMs = */ 45_000,
+                    /* minBufferMs = */ 20_000,
+                    /* maxBufferMs = */ 60_000,
                     /* bufferForPlaybackMs = */ 1_500,
                     /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(
+                    /* backBufferDurationMs = */ 10_000,
+                    /* retainBackBufferFromKeyframe = */ true,
                 )
                 .build(),
         )
@@ -119,40 +124,42 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     internal fun setMedia(url: String, headers: Map<String, String>) {
         if (released) return
-        val normalizedUrl = normalizePlaybackUrl(url)
-        val sameMedia = normalizedUrl == loadedUrl && headers == loadedHeaders
-        // Re-sending the same URL while it is already loaded and healthy is a
-        // no-op. After an error, a stop(), or when nothing is loaded yet the
-        // media must be prepared again ("Coba lagi" with the same link).
-        val stillHealthy = sameMedia && normalizedUrl.isNotBlank() && !stoppedByUser &&
-            state.errorMessage == null && player.mediaItemCount > 0 &&
-            player.playbackState != Player.STATE_IDLE
-        if (stillHealthy) return
+        runCatching {
+            val normalizedUrl = normalizePlaybackUrl(url)
+            val sameMedia = normalizedUrl == loadedUrl && headers == loadedHeaders
+            // Re-sending the same URL while it is already loaded and healthy is a
+            // no-op. After an error, a stop(), or when nothing is loaded yet the
+            // media must be prepared again ("Coba lagi" with the same link).
+            val stillHealthy = sameMedia && normalizedUrl.isNotBlank() && !stoppedByUser &&
+                state.errorMessage == null && player.mediaItemCount > 0 &&
+                player.playbackState != Player.STATE_IDLE
+            if (stillHealthy) return
 
-        loadedUrl = normalizedUrl
-        loadedHeaders = headers
-        cancelPendingRetry()
-        if (!sameMedia) retryAttempt = 0
-        stoppedByUser = false
-        desiredPlay = true
-        state.errorMessage = null
-        state.positionMs = 0L
-        state.durationMs = 0L
-        state.videoSize = ""
-        state.isPlaying = false
-        state.isBuffering = normalizedUrl.isNotBlank()
-        preservedPositionMs = 0L
-        PipState.clear()
-        player.stop()
-        if (normalizedUrl.isBlank()) return
-        if (normalizedUrl.startsWith("http://", ignoreCase = true)) {
-            state.isBuffering = false
-            state.errorMessage =
-                "Tautan video menggunakan HTTP tidak aman yang diblokir demi keamanan. Coba stream lain."
-            return
+            loadedUrl = normalizedUrl
+            loadedHeaders = headers
+            cancelPendingRetry()
+            if (!sameMedia) retryAttempt = 0
+            stoppedByUser = false
+            desiredPlay = true
+            state.errorMessage = null
+            state.positionMs = 0L
+            state.durationMs = 0L
+            state.videoSize = ""
+            state.isPlaying = false
+            state.isBuffering = normalizedUrl.isNotBlank()
+            preservedPositionMs = 0L
+            PipState.clear()
+            player.stop()
+            if (normalizedUrl.isBlank()) return
+            if (normalizedUrl.startsWith("http://", ignoreCase = true)) {
+                state.isBuffering = false
+                state.errorMessage =
+                    "Tautan video menggunakan HTTP tidak aman yang diblokir demi keamanan. Coba stream lain."
+                return
+            }
+
+            prepare(normalizedUrl, headers, startPositionMs = 0L, autoPlay = true)
         }
-
-        prepare(normalizedUrl, headers, startPositionMs = 0L, autoPlay = true)
     }
 
     /**
@@ -166,57 +173,60 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         startPositionMs: Long,
         autoPlay: Boolean,
     ) {
-        val normalizedUrl = normalizePlaybackUrl(url)
-        val uri = when {
-            normalizedUrl.startsWith("file://") -> Uri.parse(normalizedUrl)
-            normalizedUrl.startsWith("/") -> Uri.fromFile(File(normalizedUrl))
-            else -> Uri.parse(normalizedUrl)
-        }
-        val effectiveUserAgent = headers.entries
-            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_MEDIA_USER_AGENT
-        val effectiveHeaders = LinkedHashMap<String, String>(headers.size + 1).apply {
-            putAll(headers)
-            if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                put("User-Agent", effectiveUserAgent)
+        if (released) return
+        runCatching {
+            val normalizedUrl = normalizePlaybackUrl(url)
+            val uri = when {
+                normalizedUrl.startsWith("file://") -> Uri.parse(normalizedUrl)
+                normalizedUrl.startsWith("/") -> Uri.fromFile(File(normalizedUrl))
+                else -> Uri.parse(normalizedUrl)
             }
-        }
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(effectiveUserAgent)
-            .setDefaultRequestProperties(effectiveHeaders)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(HTTP_CONNECT_TIMEOUT_MS)
-            .setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
-        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
+            val effectiveUserAgent = headers.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_MEDIA_USER_AGENT
+            val effectiveHeaders = LinkedHashMap<String, String>(headers.size + 1).apply {
+                putAll(headers)
+                if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                    put("User-Agent", effectiveUserAgent)
+                }
+            }
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(effectiveUserAgent)
+                .setDefaultRequestProperties(effectiveHeaders)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(HTTP_CONNECT_TIMEOUT_MS)
+                .setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
+            val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
 
-        val item = MediaItem.fromUri(uri)
-        val source: MediaSource = if (isHlsUrl(normalizedUrl)) {
-            HlsMediaSource.Factory(dataSourceFactory)
-                .setAllowChunklessPreparation(true)
-                .createMediaSource(item)
-        } else {
-            // Progressively downloaded MP4 (and DASH manifests, should a
-            // provider ever return one) are inferred from the URI by Media3.
-            DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
-        }
+            val item = MediaItem.fromUri(uri)
+            val source: MediaSource = if (isHlsUrl(normalizedUrl)) {
+                HlsMediaSource.Factory(dataSourceFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(item)
+            } else {
+                // Progressively downloaded MP4 (and DASH manifests, should a
+                // provider ever return one) are inferred from the URI by Media3.
+                DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
+            }
 
-        player.setMediaSource(source, /* resetPosition = */ true)
-        applyPreferredResolution()
-        // setMediaSource resets the player to idle; re-apply the user's speed
-        // before enabling playWhenReady so it takes effect from the first frame.
-        player.setPlaybackSpeed(desiredRate)
-        player.prepare()
-        if (startPositionMs > 0L) {
-            player.seekTo(startPositionMs)
-            state.positionMs = startPositionMs
+            player.setMediaSource(source, /* resetPosition = */ true)
+            applyPreferredResolution()
+            // setMediaSource resets the player to idle; re-apply the user's speed
+            // before enabling playWhenReady so it takes effect from the first frame.
+            player.setPlaybackSpeed(desiredRate)
+            player.prepare()
+            if (startPositionMs > 0L) {
+                player.seekTo(startPositionMs)
+                state.positionMs = startPositionMs
+            }
+            // ExoPlayer never autoplays on its own: without this the item buffers
+            // (or sits idle) forever on a black screen with no controls pressed.
+            desiredPlay = autoPlay
+            player.playWhenReady = autoPlay
+            state.isBuffering = autoPlay && state.errorMessage == null
         }
-        // ExoPlayer never autoplays on its own: without this the item buffers
-        // (or sits idle) forever on a black screen with no controls pressed.
-        desiredPlay = autoPlay
-        player.playWhenReady = autoPlay
-        state.isBuffering = autoPlay && state.errorMessage == null
     }
 
     private fun isHlsUrl(url: String): Boolean =
@@ -226,58 +236,60 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     internal fun syncState() {
         if (released) return
-        val s = state
-        val playbackState = player.playbackState
-        val hasMedia = !loadedUrl.isNullOrBlank()
-        val waitingRetry = retryPending && s.errorMessage == null && hasMedia
+        runCatching {
+            val s = state
+            val playbackState = player.playbackState
+            val hasMedia = !loadedUrl.isNullOrBlank()
+            val waitingRetry = retryPending && s.errorMessage == null && hasMedia
 
-        // Real buffering state from ExoPlayer, plus the short backoff window
-        // while an automatic network retry is waiting to fire.
-        val buffering = s.errorMessage == null && hasMedia &&
-            (playbackState == Player.STATE_BUFFERING || waitingRetry)
-        if (s.isBuffering != buffering) s.isBuffering = buffering
+            // Real buffering state from ExoPlayer, plus the short backoff window
+            // while an automatic network retry is waiting to fire.
+            val buffering = s.errorMessage == null && hasMedia &&
+                (playbackState == Player.STATE_BUFFERING || waitingRetry)
+            if (s.isBuffering != buffering) s.isBuffering = buffering
 
-        if (playbackState == Player.STATE_READY) {
-            val position = player.currentPosition.coerceAtLeast(0L)
-            if (s.positionMs != position) s.positionMs = position
-            if (position > 0L) preservedPositionMs = position
-            val duration = player.duration
-            val durationMs = if (duration == C.TIME_UNSET || duration < 0L) 0L else duration
-            if (s.durationMs != durationMs) s.durationMs = durationMs
+            if (playbackState == Player.STATE_READY) {
+                val position = player.currentPosition.coerceAtLeast(0L)
+                if (s.positionMs != position) s.positionMs = position
+                if (position > 0L) preservedPositionMs = position
+                val duration = player.duration
+                val durationMs = if (duration == C.TIME_UNSET || duration < 0L) 0L else duration
+                if (s.durationMs != durationMs) s.durationMs = durationMs
 
-            val size = player.videoSize
-            val videoSize = when {
-                size.width > 0 && size.height > 0 -> "${size.width}×${size.height}"
-                // A READY stream with audio but no video track will show a
-                // black picture; PlayerScreen hops to the next candidate on
-                // this exact value.
-                hasAudioTrack() && !hasVideoTrack() -> "audio-only"
-                else -> ""
+                val size = player.videoSize
+                val videoSize = when {
+                    size.width > 0 && size.height > 0 -> "${size.width}×${size.height}"
+                    // A READY stream with audio but no video track will show a
+                    // black picture; PlayerScreen hops to the next candidate on
+                    // this exact value.
+                    hasAudioTrack() && !hasVideoTrack() -> "audio-only"
+                    else -> ""
+                }
+                if (s.videoSize != videoSize) s.videoSize = videoSize
+            } else {
+                // While buffering the duration can already be known (progressive
+                // MP4) which lets the seek bar render before the first frame.
+                val duration = player.duration
+                if (duration != C.TIME_UNSET && duration > 0L && s.durationMs != duration) {
+                    s.durationMs = duration
+                }
             }
-            if (s.videoSize != videoSize) s.videoSize = videoSize
-        } else {
-            // While buffering the duration can already be known (progressive
-            // MP4) which lets the seek bar render before the first frame.
-            val duration = player.duration
-            if (duration != C.TIME_UNSET && duration > 0L && s.durationMs != duration) {
-                s.durationMs = duration
-            }
-        }
 
-        val playing = s.errorMessage == null && (
-            when {
-                waitingRetry -> desiredPlay
-                playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE -> false
-                else -> player.playWhenReady && desiredPlay
+            val playing = s.errorMessage == null && (
+                when {
+                    waitingRetry -> desiredPlay
+                    playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE -> false
+                    else -> player.playWhenReady && desiredPlay
+                }
+                )
+            if (s.isPlaying != playing) s.isPlaying = playing
+            // Let MainActivity move a playing video into Picture-in-Picture on Home.
+            if (playing && playbackState == Player.STATE_READY) {
+                val size = player.videoSize
+                PipState.update(true, size.width, size.height)
+            } else if (!playing) {
+                PipState.update(false, 0, 0)
             }
-            )
-        if (s.isPlaying != playing) s.isPlaying = playing
-        // Let MainActivity move a playing video into Picture-in-Picture on Home.
-        if (playing && playbackState == Player.STATE_READY) {
-            val size = player.videoSize
-            PipState.update(true, size.width, size.height)
-        } else if (!playing) {
-            PipState.update(false, 0, 0)
         }
     }
 
@@ -297,92 +309,104 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     override fun play() {
         if (released) return
-        // Play pressed while a network retry is waiting: run it immediately.
-        if (retryPending) {
-            retryNow()
-            return
-        }
-        // Play pressed after an error (or after stop()): rebuild the media
-        // source from the last known position instead of calling play() on an
-        // idle ExoPlayer (which would do nothing).
-        val url = loadedUrl
-        if (!url.isNullOrBlank() && (
-                state.errorMessage != null ||
-                    (player.playbackState == Player.STATE_IDLE && player.mediaItemCount == 0)
-                )
-        ) {
-            stoppedByUser = false
-            retryAttempt = 0
-            state.errorMessage = null
-            state.isBuffering = true
+        runCatching {
+            // Play pressed while a network retry is waiting: run it immediately.
+            if (retryPending) {
+                retryNow()
+                return
+            }
+            // Play pressed after an error (or after stop()): rebuild the media
+            // source from the last known position instead of calling play() on an
+            // idle ExoPlayer (which would do nothing).
+            val url = loadedUrl
+            if (!url.isNullOrBlank() && (
+                    state.errorMessage != null ||
+                        (player.playbackState == Player.STATE_IDLE && player.mediaItemCount == 0)
+                    )
+            ) {
+                stoppedByUser = false
+                retryAttempt = 0
+                state.errorMessage = null
+                state.isBuffering = true
+                desiredPlay = true
+                val resumeAt = maxOf(preservedPositionMs, state.positionMs)
+                prepare(url, loadedHeaders.orEmpty(), startPositionMs = resumeAt, autoPlay = true)
+                syncState()
+                return
+            }
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+                state.positionMs = 0L
+                preservedPositionMs = 0L
+            }
             desiredPlay = true
-            val resumeAt = maxOf(preservedPositionMs, state.positionMs)
-            prepare(url, loadedHeaders.orEmpty(), startPositionMs = resumeAt, autoPlay = true)
+            player.play()
             syncState()
-            return
         }
-        if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0L)
-            state.positionMs = 0L
-            preservedPositionMs = 0L
-        }
-        desiredPlay = true
-        player.play()
-        syncState()
     }
 
     override fun pause() {
         if (released) return
-        // Pausing during a retry backoff cancels the pending auto-resume.
-        cancelPendingRetry()
-        desiredPlay = false
-        if (player.playWhenReady) {
-            player.pause()
+        runCatching {
+            // Pausing during a retry backoff cancels the pending auto-resume.
+            cancelPendingRetry()
+            desiredPlay = false
+            if (player.playWhenReady) {
+                player.pause()
+            }
+            state.isBuffering = false
+            syncState()
         }
-        state.isBuffering = false
-        syncState()
     }
 
     override fun stop() {
         if (released) return
-        cancelPendingRetry()
-        stoppedByUser = true
-        desiredPlay = false
-        state.errorMessage = null
-        player.stop()
-        player.clearMediaItems()
-        state.isPlaying = false
-        state.isBuffering = false
-        PipState.clear()
+        runCatching {
+            cancelPendingRetry()
+            stoppedByUser = true
+            desiredPlay = false
+            state.errorMessage = null
+            player.stop()
+            player.clearMediaItems()
+            state.isPlaying = false
+            state.isBuffering = false
+            PipState.clear()
+        }
     }
 
     override fun seekTo(positionMs: Long) {
         if (released) return
-        val duration = state.durationMs
-        val target = if (duration > 0L) {
-            positionMs.coerceIn(0L, duration)
-        } else {
-            positionMs.coerceAtLeast(0L)
-        }
-        preservedPositionMs = target
-        state.positionMs = target
-        // ExoPlayer accepts seeks while BUFFERING/READY/ENDED (it applies the
-        // position as soon as the timeline is known). Only an idle player with
-        // no prepared media (and the error state) is skipped; the target is
-        // still remembered above so a retry/resume lands on it.
-        if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE) {
-            player.seekTo(target)
+        runCatching {
+            val duration = state.durationMs
+            val target = if (duration > 0L) {
+                positionMs.coerceIn(0L, duration)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
+            preservedPositionMs = target
+            state.positionMs = target
+            // ExoPlayer accepts seeks while BUFFERING/READY/ENDED (it applies the
+            // position as soon as the timeline is known). Only an idle player with
+            // no prepared media (and the error state) is skipped; the target is
+            // still remembered above so a retry/resume lands on it.
+            if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE) {
+                player.seekTo(target)
+            }
         }
     }
 
     override fun setRate(rate: Float) {
-        desiredRate = rate.coerceIn(0.25f, 4f)
-        if (!released) player.setPlaybackSpeed(desiredRate)
+        if (released) return
+        runCatching {
+            desiredRate = rate.coerceIn(0.25f, 4f)
+            player.setPlaybackSpeed(desiredRate)
+        }
     }
 
     override val rate: Float get() = desiredRate
 
     override fun setPreferredResolution(height: Int) {
+        if (released) return
         preferredHeight = height.coerceAtLeast(0)
         applyPreferredResolution()
     }
@@ -394,12 +418,14 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
      */
     private fun applyPreferredResolution() {
         if (released) return
-        val cap = preferredHeight.takeIf { it > 0 && videoTrackCount() > 1 }
-        val params = player.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(NO_VIDEO_CAP, cap ?: NO_VIDEO_CAP)
-            .build()
-        if (params != player.trackSelectionParameters) {
-            player.trackSelectionParameters = params
+        runCatching {
+            val cap = preferredHeight.takeIf { it > 0 && videoTrackCount() > 1 }
+            val params = player.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(NO_VIDEO_CAP, cap ?: NO_VIDEO_CAP)
+                .build()
+            if (params != player.trackSelectionParameters) {
+                player.trackSelectionParameters = params
+            }
         }
     }
 
@@ -468,11 +494,13 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     internal fun release() {
         if (released) return
         released = true
-        cancelPendingRetry()
-        mainHandler.removeCallbacksAndMessages(null)
-        PipState.clear()
-        player.removeListener(this)
-        player.release()
+        runCatching {
+            cancelPendingRetry()
+            mainHandler.removeCallbacksAndMessages(null)
+            PipState.clear()
+            player.removeListener(this)
+            player.release()
+        }
         // Do not leave the player's manual brightness override on the window.
         currentActivity()?.let { activity ->
             if (brightnessOverride != null) {
@@ -488,6 +516,7 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     // ── Player.Listener (all callbacks on the main thread) ──────────────────
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (released) return
         if (playbackState == Player.STATE_READY) {
             // A recovered stream resets the retry budget and clears any error.
             retryAttempt = 0
@@ -497,14 +526,17 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (released) return
         syncState()
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
+        if (released) return
         syncState()
     }
 
     override fun onTracksChanged(tracks: Tracks) {
+        if (released) return
         applyPreferredResolution()
         syncState()
     }
@@ -562,16 +594,19 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     }
 
     private fun handlePermanentError(error: PlaybackException, httpCode: Int?) {
-        cancelPendingRetry()
-        state.errorMessage = readablePlaybackError(error, httpCode)
-        state.isPlaying = false
-        state.isBuffering = false
-        state.videoSize = ""
-        // Keep state.positionMs/durationMs: the next candidate stream resumes
-        // from the last known position. The player is idled but the URL and
-        // headers stay remembered so play()/Coba lagi can rebuild it.
-        desiredPlay = true
-        player.stop()
+        if (released) return
+        runCatching {
+            cancelPendingRetry()
+            state.errorMessage = readablePlaybackError(error, httpCode)
+            state.isPlaying = false
+            state.isBuffering = false
+            state.videoSize = ""
+            // Keep state.positionMs/durationMs: the next candidate stream resumes
+            // from the last known position. The player is idled but the URL and
+            // headers stay remembered so play()/Coba lagi can rebuild it.
+            desiredPlay = true
+            player.stop()
+        }
     }
 
     /** HTTP status carried by an ExoPlayer IO error, when there is one. */
