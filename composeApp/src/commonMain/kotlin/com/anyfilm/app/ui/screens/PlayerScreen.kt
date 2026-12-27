@@ -101,12 +101,14 @@ import com.anyfilm.app.data.WatchEntry
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.BackendDevice
 import com.anyfilm.app.data.backend.BackendException
+import com.anyfilm.app.data.backend.BackendHistoryItem
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.PlatformFiles
 import com.anyfilm.app.data.mediaHeaders
 import com.anyfilm.app.data.network.isCellularNetwork
 import com.anyfilm.app.data.provider.HlsVariant
 import com.anyfilm.app.data.provider.MovieBoxDetailExtras
+import com.anyfilm.app.data.provider.MovieBoxWebClient
 import com.anyfilm.app.data.provider.SharedAniFamClient
 import com.anyfilm.app.data.provider.MovieBoxDub
 import com.anyfilm.app.data.provider.MovieBoxSubtitle
@@ -122,6 +124,7 @@ import com.anyfilm.app.data.provider.parsePlayInfo
 import com.anyfilm.app.data.provider.parsePlaySubtitles
 import com.anyfilm.app.data.provider.playableStreams
 import com.anyfilm.app.data.provider.resolveMovieBoxPlayback
+import com.anyfilm.app.data.provider.toPlayStream
 import com.anyfilm.app.data.subtitle.SubtitleCue
 import com.anyfilm.app.data.subtitle.cueAt
 import com.anyfilm.app.data.subtitle.parseSubtitleCues
@@ -155,7 +158,9 @@ import com.anyfilm.app.ui.tv.tvClickable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Cached subtitle scans per subject/season/episode so dub switches stay fast. */
 private val subtitleCache = mutableMapOf<String, List<MovieBoxSubtitle>>()
@@ -182,6 +187,7 @@ fun PlayerScreen(
             .orEmpty()
     }
     var cues by remember(request) { mutableStateOf(localSubtitleCues) }
+    var activeProvider by remember(request) { mutableStateOf(request.provider) }
     var activeSubjectId by remember(request) { mutableStateOf(request.subjectId) }
     var activeResourceId by remember(request) { mutableStateOf(request.resourceId) }
     var dubs by remember(request) { mutableStateOf(request.dubs) }
@@ -190,6 +196,15 @@ fun PlayerScreen(
     val historyId = request.subjectId ?: request.streamUrl
     var currentSe by remember(request) { mutableStateOf(request.se) }
     var currentEp by remember(request) { mutableStateOf(request.ep) }
+    var isSeriesResolved by remember(request) {
+        mutableStateOf(
+            request.isSeries ||
+                request.episodeNumbers.isNotEmpty() ||
+                request.aniFamEpisodeIds.isNotEmpty() ||
+                request.se > 1 ||
+                request.ep > 1,
+        )
+    }
     var episodeNumbers by remember(request) { mutableStateOf(request.episodeNumbers) }
     var seasonResolutions by remember(request) { mutableStateOf<List<Int>>(emptyList()) }
     var autoNext by remember(request) { mutableStateOf(true) }
@@ -203,7 +218,13 @@ fun PlayerScreen(
     var isPairing by remember(request) { mutableStateOf(false) }
     var pairedDeviceName by remember(request) { mutableStateOf<String?>(null) }
     var pendingSeekMs by remember(request) {
-        mutableStateOf(WatchHistory.resumeFor(historyId, currentSe, currentEp)?.positionMs ?: 0L)
+        mutableStateOf(
+            WatchHistory.resumeFor(historyId, currentSe, currentEp)?.positionMs
+                ?: WatchHistory.entries
+                    .firstOrNull { it.key == WatchHistory.keyOf(historyId, currentSe, currentEp) && it.positionMs > 0L }
+                    ?.positionMs
+                ?: 0L,
+        )
     }
     var reload by remember(request) { mutableStateOf(0) }
     var autoQuality by remember(request) { mutableStateOf(true) }
@@ -234,12 +255,15 @@ fun PlayerScreen(
     var hudFocused by remember { mutableStateOf(false) }
     var hudActivityTick by remember { mutableStateOf(0) }
     var returnFocusToSettings by remember { mutableStateOf(false) }
-    // Stream resolution / recovery state (TV overlays + guarded auto-fallback).
+    // Stream resolution / recovery state (mobile & TV overlays + guarded auto-fallback).
     var resolving by remember(request) {
-        mutableStateOf(request.provider == Provider.MovieBox && activeSubjectId != null && streamUrl.isBlank())
+        mutableStateOf(
+            (activeProvider == Provider.MovieBox && activeSubjectId != null && streamUrl.isBlank()) ||
+                (activeSubjectId == null && streamUrl.isBlank() && request.title.isNotBlank()),
+        )
     }
     var forcingReload by remember(request) { mutableStateOf(false) }
-    var autoFallbackDone by remember(request) { mutableStateOf(false) }
+    var triedStreamUrls by remember(request) { mutableStateOf<Set<String>>(emptySet()) }
     var lastPositionMs by remember(request) { mutableStateOf(0L) }
     var slowBuffering by remember(request) { mutableStateOf(false) }
     // Backend session: true once this screen owns the account's active stream.
@@ -273,31 +297,34 @@ fun PlayerScreen(
         onBack()
     }
 
-    val se = if (request.isSeries) currentSe else 0
-    val ep = if (request.isSeries) currentEp else 0
+    val se = if (isSeriesResolved) currentSe else 0
+    val ep = if (isSeriesResolved) currentEp else 0
     val nextEpisode = episodeNumbers.filter { it > currentEp }.minOrNull()
     val prevEpisode = episodeNumbers.filter { it < currentEp }.maxOrNull()
     // Real buffering state from the native player (duration may be indefinite on HLS).
     val buffering = controller.state.isBuffering && controller.state.errorMessage == null
 
-    // TV overlays: a TV must never sit on a black screen. The conflict card wins
-    // over stream errors; the preparing card only covers a blank surface while
-    // streams are still resolving. All three are TV-only (phone keeps its sheet).
+    // Playback overlays: neither TV nor mobile should ever sit on a silent black screen.
     val playbackError = controller.state.errorMessage
+    val hasUntriedFallback = streams.any { it.url != streamUrl && it.url !in triedStreamUrls } &&
+        triedStreamUrls.size < 3
+    val autoFallbackPending = playbackError != null && !forcingReload &&
+        busyDeviceName == null && hasUntriedFallback
     val tvConflictVisible = tvUi && busyDeviceName != null
     // Only a missing URL blocks: a background resolution failure (loadError)
     // never covers a stream that is already playing; real playback failures
     // surface through controller.state.errorMessage instead.
-    val tvStreamFailure = !resolving && streamUrl.isBlank()
+    val streamFailure = !resolving && streamUrl.isBlank()
     val tvPrepareVisible = tvUi && !tvConflictVisible && !forcingReload &&
         playbackError == null && streamUrl.isBlank() && resolving
-    // A playback error that the one-shot auto-fallback is about to handle does
-    // not flash the error card; once the hop is spent the card shows instead.
-    val tvAutoFallbackPending = tvUi && playbackError != null && !autoFallbackDone && !forcingReload &&
-        busyDeviceName == null && streams.any { it.url != streamUrl }
     val tvErrorVisible = tvUi && !tvConflictVisible && !forcingReload && !tvPrepareVisible &&
-        !tvAutoFallbackPending && (playbackError != null || tvStreamFailure)
+        !autoFallbackPending && (playbackError != null || streamFailure)
     val tvOverlayVisible = tvConflictVisible || tvPrepareVisible || tvErrorVisible
+    val mobileConflictVisible = !tvUi && busyDeviceName != null
+    val mobilePrepareVisible = !tvUi && !mobileConflictVisible && !forcingReload &&
+        playbackError == null && streamUrl.isBlank() && resolving
+    val mobileErrorVisible = !tvUi && !mobileConflictVisible && !forcingReload && !mobilePrepareVisible &&
+        !autoFallbackPending && (playbackError != null || streamFailure)
 
     LaunchedEffect(tvUi) {
         if (tvUi) controller.state.controlsVisible = true
@@ -345,9 +372,9 @@ fun PlayerScreen(
     }
 
     // Resolve streams and subtitle tracks for the active subject/resource.
-    LaunchedEffect(activeSubjectId, currentSe, currentEp, reload) {
+    LaunchedEffect(activeSubjectId, activeProvider, currentSe, currentEp, reload) {
         val subjectId = activeSubjectId ?: return@LaunchedEffect
-        if (request.provider != Provider.MovieBox) return@LaunchedEffect
+        if (activeProvider != Provider.MovieBox) return@LaunchedEffect
         resolving = true
         status = "Memuat stream…"
         loadError = null
@@ -355,9 +382,15 @@ fun PlayerScreen(
             val client = SharedMovieBoxClient
             var rid = activeResourceId
             var ex: MovieBoxDetailExtras? = null
-            if (rid == null || dubs.isEmpty()) {
+            // Also inspect detailExtras when coming from Continue Watching/Handoff
+            // (streamUrl blank) so S1E1 of a series is detected as isSeriesResolved=true.
+            if (rid == null || dubs.isEmpty() || (!isSeriesResolved && streamUrl.isBlank())) {
                 ex = client.detailExtras(subjectId)
-                if (rid == null) rid = ex.resourceId
+                if (rid == null) {
+                    rid = ex.resourceId
+                    activeResourceId = rid
+                }
+                if (ex.isTvShow || ex.seNum > 0) isSeriesResolved = true
                 dubs = mergeDubOptions(dubs, ex.dubs)
             }
             if (rid == null) {
@@ -365,6 +398,8 @@ fun PlayerScreen(
                 status = null
                 return@runCatchingCancellable
             }
+            val resolveSe = if (isSeriesResolved) currentSe else 0
+            val resolveEp = if (isSeriesResolved) currentEp else 0
             // Mobile → TV BFF → web → resource mirrors, invariant regardless of
             // which contract finally yields a playable H.264 MP4.
             val resolved = resolveMovieBoxPlayback(
@@ -372,15 +407,19 @@ fun PlayerScreen(
                 subjectId = subjectId,
                 resourceId = rid,
                 title = request.title,
-                se = se,
-                ep = ep,
+                se = resolveSe,
+                ep = resolveEp,
+                detailUrl = ex?.detailUrl,
             )
-            val ordered = resolved.streams
+            var ordered = resolved.streams
             streams = ordered
             subtitleStreamIds = resolved.subtitleStreamIds
             val auto = ordered.autoStream(cellular)
-            // Keep the URL already playing when it is one of the resolved streams.
+            // Keep the URL already playing when it is one of the resolved streams
+            // (avoids double-prepare flicker when DetailScreen already handed a fresh URL).
             val chosen = when {
+                streamUrl.isNotBlank() && ordered.any { it.url == streamUrl } ->
+                    ordered.first { it.url == streamUrl }
                 autoQuality -> auto ?: ordered.firstOrNull()
                 else -> ordered.firstOrNull { it.url == streamUrl } ?: auto ?: ordered.firstOrNull()
             }
@@ -400,7 +439,61 @@ fun PlayerScreen(
                 } else {
                     hlsVariants = emptyList()
                 }
-            } else if (streamUrl.isBlank()) {
+            }
+
+            // 1080p discovery: if mobile/TV BFF only returned <=720p, probe the
+            // public web contract and resource mirrors in the background so 1080p
+            // appears in Quality/Resolusi without delaying initial playback.
+            if (ordered.none { it.resolution >= 1080 }) {
+                val extraWeb = runCatchingCancellable {
+                    SharedMovieBoxWebClient.resolvePlay(
+                        subjectId = subjectId,
+                        title = request.title,
+                        detailUrl = ex?.detailUrl,
+                        se = resolveSe,
+                        ep = resolveEp,
+                    )?.streams?.map { s ->
+                        PlayStream(
+                            format = "MP4",
+                            url = s.url,
+                            resolutions = s.resolution.toString(),
+                            size = s.size,
+                            id = s.id,
+                            codecName = s.codecName,
+                            signCookie = MovieBoxWebClient.WEB_MEDIA_COOKIE,
+                        )
+                    }.orEmpty()
+                }.getOrDefault(emptyList())
+                val extraMirrors = if (extraWeb.none { it.resolution >= 1080 }) {
+                    runCatchingCancellable {
+                        client.resourceMirrors(subjectId, se = resolveSe, ep = resolveEp)
+                            .map { it.toPlayStream() }
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val extraPlayable = (extraWeb + extraMirrors).playableStreams()
+                if (extraPlayable.isNotEmpty()) {
+                    val mergedStreams = (ordered + extraPlayable)
+                        .distinctBy { if (it.resolution > 0) "r${it.resolution}:${if (it.isH264) 1 else 0}" else it.url }
+                        .sortedWith(
+                            compareByDescending<PlayStream> { if (it.isH264) 1 else 0 }
+                                .thenByDescending { it.resolution },
+                        )
+                        .distinctBy { if (it.resolution > 0) "r${it.resolution}" else it.url }
+                    ordered = mergedStreams
+                    streams = mergedStreams
+                    if (streamUrl.isBlank()) {
+                        val fallbackChoice = mergedStreams.autoStream(cellular) ?: mergedStreams.firstOrNull()
+                        if (fallbackChoice != null && fallbackChoice.url.isNotBlank()) {
+                            streamUrl = fallbackChoice.url
+                            streamCookie = fallbackChoice.signCookie.ifBlank { request.cookie }
+                        }
+                    }
+                }
+            }
+
+            if (streamUrl.isBlank() && ordered.isEmpty()) {
                 loadError = "Tidak ada stream HTTPS yang tersedia untuk judul ini. Coba server atau judul lain."
             }
             val seeded = request.initialSubtitles.map { MovieBoxSubtitle(lanName = it.label, url = it.url) }
@@ -413,8 +506,8 @@ fun PlayerScreen(
                     resourceId = rid,
                     streamId = subtitleIds.firstOrNull() ?: chosen?.streamKey,
                     playInfoRaw = resolved.mobilePlayInfoRaw.takeIf { it.isNotBlank() },
-                    se = se,
-                    ep = ep,
+                    se = resolveSe,
+                    ep = resolveEp,
                     extraStreamIds = subtitleIds.drop(1),
                 ) + (ex?.subtitles ?: emptyList()),
             )
@@ -429,7 +522,7 @@ fun PlayerScreen(
                 val found = subtitleCache[key] ?: runCatchingCancellable {
                     val de = client.detailExtras(dub.subjectId)
                     val dRid = de.resourceId ?: return@runCatchingCancellable emptyList()
-                    val dRaw = client.playInfo(dub.subjectId, dRid, se = currentSe, ep = currentEp)
+                    val dRaw = client.playInfo(dub.subjectId, dRid, se = resolveSe, ep = resolveEp)
                     val dInfo = parsePlayInfo(dRaw)
                     val dStreamId = dInfo?.streams?.firstOrNull()?.streamKey
                     val captions = if (dStreamId != null) {
@@ -445,13 +538,13 @@ fun PlayerScreen(
             }
             // Nothing found: try the public web contract's captions as a last resort.
             if (merged.isEmpty()) {
-                val webKey = "web:$subjectId:$se:$ep"
+                val webKey = "web:$subjectId:$resolveSe:$resolveEp"
                 val webCaptions = subtitleCache[webKey] ?: runCatchingCancellable {
                     SharedMovieBoxWebClient.resolvePlay(
                         subjectId = subjectId,
                         title = request.title,
-                        se = se,
-                        ep = ep,
+                        se = resolveSe,
+                        ep = resolveEp,
                     )?.captions.orEmpty()
                 }.getOrDefault(emptyList())
                 subtitleCache[webKey] = webCaptions
@@ -468,39 +561,52 @@ fun PlayerScreen(
         resolving = false
     }
 
-    // Stale signed URLs saved by "Lanjutkan menonton" can fail; recover by
-    // resolving the title from the provider once (Search works because Detail
-    // supplies fresh subject/resource ids).
+    // Stale signed URLs or missing subjectId saved by "Lanjutkan menonton" /
+    // synced history can fail or arrive blank; recover by searching MovieBox
+    // once and switching activeProvider to MovieBox so the resolver runs.
     var recoveredResume by remember(request) { mutableStateOf(false) }
-    LaunchedEffect(controller.state.errorMessage, streamUrl) {
-        val error = controller.state.errorMessage ?: return@LaunchedEffect
+    LaunchedEffect(controller.state.errorMessage, streamUrl, activeSubjectId) {
         if (recoveredResume || activeSubjectId != null || request.title.isBlank()) return@LaunchedEffect
-        if (error.contains("404", ignoreCase = true) || error.contains("403", ignoreCase = true) ||
-            error.contains("server", ignoreCase = true) || error.contains("tidak", ignoreCase = true)
-        ) {
-            recoveredResume = true
-            try {
-                val match = SharedMovieBoxClient.searchMovies(request.title)
-                    .firstOrNull { it.title.equals(request.title, ignoreCase = true) }
-                    ?: SharedMovieBoxClient.searchMovies(request.title).firstOrNull()
-                if (match != null) {
-                    activeSubjectId = match.id
-                    activeResourceId = null
-                    resolving = true
-                    streamUrl = ""
+        val error = controller.state.errorMessage
+        val needsRecovery = streamUrl.isBlank() || (
+            error != null && (
+                error.contains("404", ignoreCase = true) ||
+                    error.contains("403", ignoreCase = true) ||
+                    error.contains("410", ignoreCase = true) ||
+                    error.contains("server", ignoreCase = true) ||
+                    error.contains("tidak", ignoreCase = true)
+                )
+            )
+        if (!needsRecovery) return@LaunchedEffect
+        recoveredResume = true
+        resolving = true
+        status = "Mencari sumber stream…"
+        try {
+            val results = SharedMovieBoxClient.searchMovies(request.title)
+            val match = results.firstOrNull { it.title.equals(request.title, ignoreCase = true) }
+                ?: results.firstOrNull()
+            if (match != null) {
+                activeProvider = Provider.MovieBox
+                activeSubjectId = match.id
+                activeResourceId = null
+                streamUrl = ""
+            } else {
+                resolving = false
+                if (streamUrl.isBlank()) {
+                    loadError = "Judul tidak ditemukan untuk dilanjutkan. Buka dari beranda atau pencarian."
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep the original error message.
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            resolving = false
         }
     }
 
     // "Lanjutkan menonton" / handoff / downloads may not carry episodeNumbers.
     // Resolve them from the provider so the episode list always shows for series.
-    LaunchedEffect(request.isSeries, activeSubjectId, currentSe, episodeNumbers) {
-        if (!request.isSeries || episodeNumbers.isNotEmpty()) return@LaunchedEffect
+    LaunchedEffect(isSeriesResolved, activeSubjectId, currentSe, episodeNumbers) {
+        if (!isSeriesResolved || episodeNumbers.isNotEmpty()) return@LaunchedEffect
         val sid = activeSubjectId ?: return@LaunchedEffect
         try {
             val parsed = parseSeasons(SharedMovieBoxClient.seasonInfo(sid))
@@ -560,29 +666,39 @@ fun PlayerScreen(
         if (index >= 0) episodeListState.scrollToItem(index)
     }
 
-    // Switching quality (or resuming from history) needs a seek once the item exists.
+    // Switching quality (or resuming from history/handoff) waits until the media
+    // item is actually ready before seeking, so slow mobile/TV connections never
+    // lose pendingSeekMs on a blind 1s timer.
     LaunchedEffect(streamUrl) {
         if (streamUrl.isBlank()) return@LaunchedEffect
         val resumeAt = pendingSeekMs
-        if (resumeAt > 0) {
-            delay(1000) // let the new AVPlayer item become ready before seeking
+        if (resumeAt <= 0L) return@LaunchedEffect
+        val ready = withTimeoutOrNull(10_000L) {
+            snapshotFlow {
+                controller.state.durationMs > 0L ||
+                    (controller.state.isPlaying && !controller.state.isBuffering) ||
+                    controller.state.errorMessage != null
+            }.first { it }
+        }
+        if (ready == true && controller.state.errorMessage == null) {
             controller.seekTo(resumeAt)
-            if (pendingSeekMs == resumeAt) pendingSeekMs = 0
+            if (pendingSeekMs == resumeAt) pendingSeekMs = 0L
         }
     }
 
     // Persist the playback position for resume / continue watching.
     fun saveProgress(position: Long, duration: Long) {
         if (position <= 0) return
+        val effectiveHistoryId = activeSubjectId?.takeIf { it.isNotBlank() } ?: historyId
         WatchHistory.save(
             WatchEntry(
-                key = WatchHistory.keyOf(historyId, currentSe, currentEp),
+                key = WatchHistory.keyOf(effectiveHistoryId, currentSe, currentEp),
                 title = request.title,
-                subjectId = request.subjectId.orEmpty(),
-                resourceId = request.resourceId,
+                subjectId = activeSubjectId.orEmpty(),
+                resourceId = activeResourceId,
                 se = currentSe,
                 ep = currentEp,
-                isSeries = request.isSeries,
+                isSeries = isSeriesResolved,
                 positionMs = position,
                 durationMs = duration,
                 posterUrl = request.posterUrl,
@@ -624,21 +740,30 @@ fun PlayerScreen(
         }
     }
 
-    /** Playback failed: hop to the next resolved stream candidate (wraps around). */
+    /** Playback failed: hop to the next untried resolved stream candidate. */
     fun tryNextStream() {
-        val index = streams.indexOfFirst { it.url == streamUrl }
-        val next = when {
-            streams.isEmpty() -> null
-            index < 0 -> streams.first()
-            else -> streams[(index + 1) % streams.size]
+        val current = streamUrl
+        val updatedTried = if (current.isNotBlank()) triedStreamUrls + current else triedStreamUrls
+        triedStreamUrls = updatedTried
+        val untried = streams.firstOrNull { it.url != current && it.url !in updatedTried }
+        val next = untried ?: run {
+            val index = streams.indexOfFirst { it.url == current }
+            when {
+                streams.isEmpty() -> null
+                index < 0 -> streams.first()
+                else -> streams[(index + 1) % streams.size]
+            }
         }
-        if (next == null || next.url == streamUrl) {
+        if (next == null || next.url == current) {
             reload++
             return
         }
         autoQuality = false
         if (next.resolution > 0) controller.setPreferredResolution(next.resolution)
-        pendingSeekMs = controller.state.positionMs
+        val resumeAt = controller.state.positionMs.takeIf { it > 0L }
+            ?: lastPositionMs.takeIf { it > 0L }
+            ?: pendingSeekMs
+        if (resumeAt > 0L) pendingSeekMs = resumeAt
         streamUrl = next.url
         streamCookie = next.signCookie.ifBlank { request.cookie }
         status = "Mencoba stream ${next.label}…"
@@ -665,26 +790,34 @@ fun PlayerScreen(
         }
     }
 
-    // TV auto-fallback: when a stream fails to play and another resolved stream
-    // exists, hop to it exactly once; if that also fails the overlay takes over.
-    LaunchedEffect(tvUi, controller.state.errorMessage, streamUrl, streams, forcingReload) {
-        if (!tvUi || forcingReload) return@LaunchedEffect
+    // Auto-fallback (BOTH mobile and TV): when a stream fails to play and another
+    // untried resolved stream exists, hop to it automatically (up to 3 hops).
+    LaunchedEffect(controller.state.errorMessage, streamUrl, streams, forcingReload) {
+        if (forcingReload) return@LaunchedEffect
         if (controller.state.errorMessage == null) return@LaunchedEffect
-        if (autoFallbackDone || busyDeviceName != null) return@LaunchedEffect
-        if (streams.none { it.url != streamUrl }) return@LaunchedEffect
-        autoFallbackDone = true
-        val resumeAt = lastPositionMs.takeIf { it > 0 } ?: pendingSeekMs
-        tryNextStream()
-        if (resumeAt > 0) pendingSeekMs = resumeAt
+        if (busyDeviceName != null) return@LaunchedEffect
+        if (triedStreamUrls.size >= 3) return@LaunchedEffect
+        val current = streamUrl
+        val next = streams.firstOrNull { it.url != current && it.url !in triedStreamUrls }
+            ?: return@LaunchedEffect
+        if (current.isNotBlank()) triedStreamUrls = triedStreamUrls + current
+        val resumeAt = lastPositionMs.takeIf { it > 0L } ?: pendingSeekMs
+        autoQuality = false
+        if (next.resolution > 0) controller.setPreferredResolution(next.resolution)
+        if (resumeAt > 0L) pendingSeekMs = resumeAt
+        streamUrl = next.url
+        streamCookie = next.signCookie.ifBlank { request.cookie }
+        status = "Stream gagal · mencoba ${next.label}…"
     }
 
     /**
-     * TV "Coba lagi": re-resolve streams (reload++) and, when playback itself
+     * "Coba lagi": re-resolve streams (reload++) and, when playback itself
      * failed, bounce the URL through the controller so it re-prepares the media
      * (setMedia clears the error and starts buffering again).
      */
     fun retryFromTop() {
-        autoFallbackDone = false
+        triedStreamUrls = emptySet()
+        loadError = null
         reload++
         if (controller.state.errorMessage == null || streamUrl.isBlank()) return
         val url = streamUrl
@@ -705,7 +838,7 @@ fun PlayerScreen(
 
     LaunchedEffect(currentEp) {
         autoNext = true
-        autoFallbackDone = false
+        triedStreamUrls = emptySet()
     }
 
     // Auto-next a couple of seconds before the episode ends.
@@ -847,7 +980,7 @@ fun PlayerScreen(
         }
     }
 
-    // 409 on start: move the account's running stream onto this device.
+    // 409 on start: take over the account's running stream onto this device.
     fun moveSessionHere() {
         val targetDeviceId = SharedBackendClient.currentDevice?.id
         if (targetDeviceId.isNullOrBlank()) {
@@ -865,14 +998,48 @@ fun PlayerScreen(
                     positionMs = position,
                     posterUrl = request.posterUrl,
                     durationMs = controller.state.durationMs,
+                    subjectId = activeSubjectId,
+                    se = se.takeIf { isSeriesResolved },
+                    ep = ep.takeIf { isSeriesResolved },
+                    isSeries = isSeriesResolved,
+                    provider = activeProvider.name,
                 )
                 busyDeviceName = null
+                handoffError = null
                 backendSessionActive = true
-                controller.play()
+                if (streamUrl.isNotBlank()) {
+                    controller.play()
+                } else {
+                    reload++
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                handoffError = friendlyHandoffError(e.message)
+                val code = (e as? BackendException)?.code.orEmpty()
+                if (code.equals("same_device", ignoreCase = true)) {
+                    // The other device already stopped; claim the session normally.
+                    try {
+                        SharedBackendClient.startPlayback(
+                            title = request.title,
+                            positionMs = position,
+                            durationMs = controller.state.durationMs,
+                            posterUrl = request.posterUrl,
+                        )
+                        busyDeviceName = null
+                        handoffError = null
+                        backendSessionActive = true
+                        if (streamUrl.isNotBlank()) controller.play() else reload++
+                    } catch (retryErr: CancellationException) {
+                        throw retryErr
+                    } catch (retryErr: Exception) {
+                        handoffError = friendlyHandoffError(retryErr.message)
+                    }
+                } else if (code.equals("target_not_supported", ignoreCase = true)) {
+                    handoffError = "Server belum mengizinkan ambil alih ke HP saat TV masih aktif. " +
+                        "Tutup pemutar di TV lalu ketuk Ambil alih lagi."
+                } else {
+                    handoffError = friendlyHandoffError(e.message)
+                }
                 logBackendFailure("handoff", e)
             } finally {
                 handoffBusy = false
@@ -886,11 +1053,11 @@ fun PlayerScreen(
         pickerOpen = true
         switchError = null
         pickerError = null
-        pickerDevices = emptyList()
         pickerLoading = true
         scope.launch {
             try {
                 if (!SharedBackendClient.isLoggedIn) {
+                    pickerDevices = emptyList()
                     pickerError = "Masuk ke akun untuk memindahkan tontonan ke perangkat lain."
                 } else {
                     pickerDevices = SharedBackendClient.listDevices()
@@ -912,18 +1079,45 @@ fun PlayerScreen(
         if (switchBusy) return
         switchBusy = true
         switchError = null
-        val position = controller.state.positionMs
+        val position = controller.state.positionMs.takeIf { it > 0L }
+            ?: lastPositionMs.takeIf { it > 0L }
+            ?: pendingSeekMs
+        val duration = controller.state.durationMs
+        saveProgress(position, duration)
         scope.launch {
             try {
+                // Best-effort sync exact subjectId/se/ep to backend history first so the
+                // receiving device can resolve the exact title & episode immediately.
+                val effectiveHistoryId = activeSubjectId?.takeIf { it.isNotBlank() } ?: historyId
+                runCatchingCancellable {
+                    SharedBackendClient.putHistory(
+                        BackendHistoryItem(
+                            key = WatchHistory.keyOf(effectiveHistoryId, currentSe, currentEp),
+                            title = request.title,
+                            subjectId = activeSubjectId.orEmpty(),
+                            season = currentSe,
+                            episode = currentEp,
+                            positionMs = position,
+                            durationMs = duration,
+                            posterUrl = request.posterUrl,
+                        ),
+                    )
+                }
                 SharedBackendClient.handoffTo(
                     targetDeviceId = target.id,
                     title = request.title,
                     positionMs = position,
                     posterUrl = request.posterUrl,
-                    durationMs = controller.state.durationMs,
+                    durationMs = duration,
+                    subjectId = activeSubjectId,
+                    se = se.takeIf { isSeriesResolved },
+                    ep = ep.takeIf { isSeriesResolved },
+                    isSeries = isSeriesResolved,
+                    provider = activeProvider.name,
                 )
                 backendSessionActive = false
                 pickerOpen = false
+                controller.stop()
                 leavePlayer()
             } catch (e: CancellationException) {
                 throw e
@@ -1328,13 +1522,22 @@ fun PlayerScreen(
                 items(availableHeights, key = { it }) { height ->
                     ChoicePill("${height}p", selected = preferredHeight == height) {
                         preferredHeight = height
+                        autoQuality = false
                         controller.setPreferredResolution(height)
-                        // Prefer a progressive stream matching the selected resolution.
-                        streams.firstOrNull { it.resolution == height && it.url != streamUrl }?.let { target ->
-                            pendingSeekMs = controller.state.positionMs
-                            autoQuality = false
-                            streamUrl = target.url
-                            streamCookie = target.signCookie.ifBlank { request.cookie }
+                        // Prefer a progressive stream matching the selected resolution,
+                        // or an explicit HLS variant URL when adaptive.
+                        val matchingStream = streams.firstOrNull { it.resolution == height && it.url != streamUrl }
+                        val matchingVariant = hlsVariants.firstOrNull { it.height == height && it.url != streamUrl }
+                        when {
+                            matchingStream != null -> {
+                                pendingSeekMs = controller.state.positionMs.takeIf { it > 0L } ?: lastPositionMs
+                                streamUrl = matchingStream.url
+                                streamCookie = matchingStream.signCookie.ifBlank { request.cookie }
+                            }
+                            matchingVariant != null -> {
+                                pendingSeekMs = controller.state.positionMs.takeIf { it > 0L } ?: lastPositionMs
+                                streamUrl = matchingVariant.url
+                            }
                         }
                     }
                 }
@@ -1591,6 +1794,109 @@ fun PlayerScreen(
                 }
             }
 
+            // Mobile overlays over the video surface: conflict, preparing, or error.
+            // Without this, mobile users saw an unresponsive black box because errors
+            // only lived inside the hidden Settings sheet.
+            if (!tvUi && !playbackSettingsOpen) {
+                when {
+                    mobileConflictVisible && busyDeviceName != null -> {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color.Black.copy(alpha = 0.82f))
+                                .padding(Spacing.md),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            ) {
+                                Text(
+                                    text = "${busyDeviceName.orEmpty()} sedang menonton",
+                                    style = EditorialType.headlineSm,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                )
+                                handoffError?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = EditorialType.caption,
+                                        color = LiveRed,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                                Spacer(Modifier.height(Spacing.xxs))
+                                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                                    DarkPill(if (handoffBusy) "Memindahkan…" else "Ambil alih & putar di sini") {
+                                        if (!handoffBusy) moveSessionHere()
+                                    }
+                                    DarkPill("Keluar") {
+                                        busyDeviceName = null
+                                        handoffError = null
+                                        leavePlayer()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    mobilePrepareVisible -> {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .background(Color.Black.copy(alpha = 0.72f), CircleShape)
+                                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = JazeeraOrange,
+                                strokeWidth = 2.dp,
+                            )
+                            Text("Menyiapkan stream…", style = EditorialType.caption, color = Color.White)
+                        }
+                    }
+                    mobileErrorVisible -> {
+                        val errMsg = (loadError ?: playbackError)
+                            ?.let { friendlyErrorMessage(it) }
+                            ?: "Tidak dapat memutar video untuk judul ini."
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color.Black.copy(alpha = 0.82f))
+                                .padding(Spacing.md),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                            ) {
+                                Text(
+                                    text = "Gagal memutar video",
+                                    style = EditorialType.headlineSm,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = errMsg,
+                                    style = EditorialType.caption,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 3,
+                                )
+                                Spacer(Modifier.height(Spacing.xxs))
+                                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                                    DarkPill("Coba lagi") { retryFromTop() }
+                                    if (streams.size > 1) {
+                                        DarkPill("Stream lain") { tryNextStream() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // TV full-card overlays: conflict (409), stream/playback failure, and
             // the initial "Menyiapkan stream…" cover. Drawn above video + HUD so a
             // TV never shows an unresponsive black screen.
@@ -1610,7 +1916,7 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TvOverlayPillButton(
-                                    label = if (handoffBusy) "Memindahkan…" else "Pindahkan ke TV ini",
+                                    label = if (handoffBusy) "Memindahkan…" else "Ambil alih & putar di sini",
                                     primary = true,
                                     modifier = Modifier.focusRequester(conflictTakeoverFocus),
                                 ) {
@@ -1709,7 +2015,7 @@ fun PlayerScreen(
                     }
                     Spacer(Modifier.height(Spacing.sm))
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        DarkPill(if (handoffBusy) "Memindahkan..." else "Pindahkan ke perangkat ini") {
+                        DarkPill(if (handoffBusy) "Memindahkan..." else "Ambil alih & putar di sini") {
                             if (!handoffBusy) moveSessionHere()
                         }
                         DarkPill("Keluar") {
@@ -1795,10 +2101,9 @@ fun PlayerScreen(
 
         if (pickerOpen) {
             val currentId = SharedBackendClient.currentDevice?.id
-            val candidates = pickerDevices.filter { device ->
-                device.id != currentId && device.online && device.supportsTv &&
-                    device.platform.lowercase() != "android"
-            }
+            val otherDevices = pickerDevices.filter { it.id != currentId }
+            val onlineTargets = otherDevices.filter { it.online && it.supportsTv }
+            val offlineTargets = otherDevices.filter { !it.online && it.supportsTv }
             AlertDialog(
                 onDismissRequest = { if (!switchBusy) pickerOpen = false },
                 containerColor = SurfaceDark,
@@ -1808,15 +2113,25 @@ fun PlayerScreen(
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text(
-                            text = "Pilih perangkat lain yang online dan mendukung TV. " +
-                                "Tontonan berlanjut di perangkat tersebut.",
+                            text = "Pilih TV yang sedang online untuk melanjutkan tontonan dari " +
+                                formatTime(controller.state.positionMs.takeIf { it > 0L } ?: lastPositionMs) + ".",
                             style = EditorialType.caption,
                             color = TextSecondary,
                         )
                         Spacer(Modifier.height(Spacing.md))
                         when {
                             pickerLoading -> {
-                                Text("Memuat perangkat…", style = EditorialType.caption, color = TextSecondary)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        color = JazeeraOrange,
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text("Memuat perangkat…", style = EditorialType.caption, color = TextSecondary)
+                                }
                             }
                             pickerError != null -> {
                                 Text(
@@ -1825,48 +2140,90 @@ fun PlayerScreen(
                                     color = LiveRed,
                                 )
                             }
-                            candidates.isEmpty() -> {
+                            onlineTargets.isEmpty() && offlineTargets.isEmpty() -> {
                                 Text(
-                                    text = "Tidak ada perangkat lain yang online dan mendukung TV.",
+                                    text = "Belum ada perangkat TV yang terhubung ke akun ini. " +
+                                        "Pindai QR di TV untuk menghubungkan.",
                                     style = EditorialType.caption,
                                     color = TextSecondary,
                                 )
                             }
                             else -> {
-                                candidates.forEach { device ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = !switchBusy) { switchToDevice(device) }
-                                            .padding(vertical = Spacing.sm),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
+                                if (onlineTargets.isEmpty()) {
+                                    Text(
+                                        text = "Tidak ada TV yang online saat ini. Buka aplikasi AnyFilm di TV lalu muat ulang.",
+                                        style = EditorialType.caption,
+                                        color = TextSecondary,
+                                    )
+                                    Spacer(Modifier.height(Spacing.sm))
+                                } else {
+                                    onlineTargets.forEach { device ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(enabled = !switchBusy) { switchToDevice(device) }
+                                                .padding(vertical = Spacing.sm),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = device.name.ifBlank { "TV" },
+                                                    style = EditorialType.headlineSm,
+                                                    color = TextHeadline,
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = buildString {
+                                                        append("TV")
+                                                        if (device.platform.isNotBlank()) {
+                                                            append(" · ")
+                                                            append(device.platform)
+                                                        }
+                                                        append(" · Online")
+                                                    },
+                                                    style = EditorialType.caption,
+                                                    color = JazeeraOrange,
+                                                )
+                                            }
                                             Text(
-                                                text = device.name.ifBlank { "Perangkat" },
-                                                style = EditorialType.headlineSm,
+                                                text = if (switchBusy) "…" else "Pindah ›",
+                                                style = EditorialType.button,
                                                 color = TextHeadline,
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = buildString {
-                                                    if (device.platform.isNotBlank()) {
-                                                        append(device.platform)
-                                                        append(" · ")
-                                                    }
-                                                    append("Online · TV")
-                                                },
-                                                style = EditorialType.caption,
-                                                color = TextSecondary,
                                             )
                                         }
-                                        Text(
-                                            text = "Pindah ›",
-                                            style = EditorialType.button,
-                                            color = TextHeadline,
-                                        )
+                                        HorizontalDivider(color = HairlineDark)
                                     }
-                                    HorizontalDivider(color = HairlineDark)
+                                }
+                                if (offlineTargets.isNotEmpty()) {
+                                    Spacer(Modifier.height(Spacing.sm))
+                                    Text(
+                                        text = "TV OFFLINE",
+                                        style = EditorialType.labelBlack,
+                                        color = TextSecondary,
+                                    )
+                                    offlineTargets.forEach { device ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = Spacing.xs),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = device.name.ifBlank { "TV" },
+                                                    style = EditorialType.bodySm,
+                                                    color = TextSecondary,
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = "Offline · Buka aplikasi di TV",
+                                                    style = EditorialType.caption,
+                                                    color = TextSecondary.copy(alpha = 0.7f),
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = HairlineDark)
+                                    }
                                 }
                             }
                         }
@@ -1883,6 +2240,16 @@ fun PlayerScreen(
                             )
                         }
                     }
+                },
+                dismissButton = {
+                    Text(
+                        text = "Muat ulang",
+                        style = EditorialType.button,
+                        color = JazeeraOrange,
+                        modifier = Modifier
+                            .clickable(enabled = !switchBusy && !pickerLoading) { openDevicePicker() }
+                            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                    )
                 },
                 confirmButton = {
                     Text(

@@ -421,7 +421,7 @@ class MovieBoxClient(private val region: String = DEFAULT_REGION) {
         resourceId: String,
         se: Int = 1,
         ep: Int = 1,
-        quality: String = "720p",
+        quality: String = "1080p",
     ): String = getJson(
         PLAY_INFO_ENDPOINT,
         buildMap {

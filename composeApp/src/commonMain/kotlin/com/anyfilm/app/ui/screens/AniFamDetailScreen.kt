@@ -1,12 +1,15 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import com.anyfilm.app.ui.tv.TvAniFamDetailContent
 import com.anyfilm.app.ui.tv.isTvUi
 import com.anyfilm.app.ui.tv.tvClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,8 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.AppStorage
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.PlaybackRequest
@@ -47,27 +55,27 @@ import com.anyfilm.app.data.provider.AniFamEpisode
 import com.anyfilm.app.data.provider.AniFamInfo
 import com.anyfilm.app.data.provider.AniFamRelated
 import com.anyfilm.app.data.provider.SharedAniFamClient
-import com.anyfilm.app.theme.BadgeShape
-import com.anyfilm.app.theme.CanvasDark
-import com.anyfilm.app.theme.CardShape
 import com.anyfilm.app.theme.EditorialType
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
 import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.Spacing
-import com.anyfilm.app.theme.SurfaceDark
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextPrimary
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaGlassLight
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.ChoicePill
-import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.ErrorBlock
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.components.LoadingBlock
 import com.anyfilm.app.ui.components.NetworkImage
 import com.anyfilm.app.ui.components.PlayMark
 import com.anyfilm.app.ui.components.PosterCard
-import com.anyfilm.app.ui.components.SectionEyebrow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -320,71 +328,240 @@ fun AniFamDetailScreen(
         return
     }
 
-    Column(
+    val episodeProgress = remember(WatchHistory.entries, activeMovie.id) {
+        WatchHistory.entries
+            .filter { it.subjectId == activeMovie.id || it.key.startsWith("${activeMovie.id}:") }
+            .associate { it.ep to it.progress }
+    }
+
+    Box(
         modifier
             .fillMaxSize()
-            .background(CanvasDark),
+            .background(TvCinemaSurface),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹ Back",
-                style = EditorialType.bodySm,
-                color = TextSecondary,
-                modifier = Modifier.tvClickable(focusScale = 1.08f) { goBack() },
-            )
-        }
-        HorizontalDivider(color = HairlineDark)
-
         when {
-            loading -> LoadingBlock()
-            error != null -> ErrorBlock(error!!) { reload++ }
-            info == null -> LoadingBlock(label = "No details")
+            loading -> Column(Modifier.fillMaxSize()) {
+                AniFamTopBackBar(onBack = { goBack() })
+                LoadingBlock()
+            }
+            error != null -> Column(Modifier.fillMaxSize()) {
+                AniFamTopBackBar(onBack = { goBack() })
+                ErrorBlock(error!!) { reload++ }
+            }
+            info == null -> Column(Modifier.fillMaxSize()) {
+                AniFamTopBackBar(onBack = { goBack() })
+                LoadingBlock(label = "No details")
+            }
             else -> {
                 val detail = info!!
                 val related = (detail.related + detail.recommended)
                     .distinctBy { it.id }
                     .filter { it.id != detail.id }
+                val primaryEpisode = continueEpisode
+                    ?: episodes.firstOrNull { it.number == selectedEpisode }
+                    ?: episodes.firstOrNull()
+
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = Spacing.lg),
                 ) {
+                    // Full-bleed cinema hero header with poster + layered scrim
                     item {
-                        Spacer(Modifier.height(Spacing.lg))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                            NetworkImage(
-                                url = detail.posterUrl,
-                                modifier = Modifier.width(118.dp).aspectRatio(2f / 3f),
-                                contentDescription = detail.title,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(310.dp)
+                                .background(TvCinemaInk),
+                        ) {
+                            if (detail.posterUrl.isNotBlank()) {
+                                NetworkImage(
+                                    url = detail.posterUrl,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentDescription = detail.title,
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to TvCinemaInk.copy(alpha = 0.5f),
+                                            0.4f to TvCinemaInk.copy(alpha = 0.58f),
+                                            0.82f to TvCinemaSurface.copy(alpha = 0.94f),
+                                            1.0f to TvCinemaSurface,
+                                        ),
+                                    ),
                             )
-                            Spacer(Modifier.width(Spacing.lg))
-                            Column(Modifier.weight(1f)) {
-                                Text(detail.title, style = EditorialType.headlineMd, color = TextHeadline)
+                            // Floating translucent back button
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(Spacing.lg)
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(TvCinemaInk.copy(alpha = 0.65f))
+                                    .border(1.dp, TvCinemaStrokeMed, RoundedCornerShape(percent = 50))
+                                    .tvClickable(focusScale = 1.06f) { goBack() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "‹ Kembali",
+                                    style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TvFocusWhite,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(106.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(TvCinemaCard)
+                                        .border(1.dp, TvCinemaStrokeMed, RoundedCornerShape(12.dp)),
+                                ) {
+                                    NetworkImage(
+                                        url = detail.posterUrl,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentDescription = detail.title,
+                                    )
+                                }
+                                Spacer(Modifier.width(Spacing.md))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = detail.title,
+                                        style = EditorialType.headlineMd.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = TvFocusWhite,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(Spacing.xs))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        detail.score.takeIf { it > 0 }?.let { AniFamMetaChip("★ $it", highlight = true) }
+                                        detail.type.takeIf { it.isNotBlank() }?.let { AniFamMetaChip(it) }
+                                        detail.status.takeIf { it.isNotBlank() }?.let { AniFamMetaChip(it) }
+                                        detail.duration.takeIf { it.isNotBlank() }?.let { AniFamMetaChip(it) }
+                                        episodes.size.takeIf { it > 0 }?.let { AniFamMetaChip("$it eps") }
+                                    }
+                                    if (detail.genres.isNotEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = detail.genres.take(4).joinToString(" · "),
+                                            style = EditorialType.caption,
+                                            color = TvCinemaMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Primary Play + Watchlist CTA row
+                    item {
+                        Column(Modifier.padding(horizontal = Spacing.lg)) {
+                            Spacer(Modifier.height(Spacing.sm))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                            ) {
+                                if (primaryEpisode != null) {
+                                    val isPrimaryBusy = busyEpisode == primaryEpisode.number
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1.4f)
+                                            .height(46.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(TvFocusWhite)
+                                            .clickable(enabled = busyEpisode == null) { playEpisode(primaryEpisode) },
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (!isPrimaryBusy) {
+                                            PlayMark(Modifier.size(13.dp), tint = Ink)
+                                            Spacer(Modifier.width(8.dp))
+                                        }
+                                        Text(
+                                            text = when {
+                                                isPrimaryBusy -> "Memuat E${primaryEpisode.number}…"
+                                                continueEpisode != null -> "Lanjutkan E${primaryEpisode.number}"
+                                                else -> "Putar E${primaryEpisode.number}"
+                                            },
+                                            style = EditorialType.button.copy(fontWeight = FontWeight.Bold),
+                                            color = Ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (watchlistSaved) TvCinemaCrimsonSoft else TvCinemaGlassLight)
+                                        .border(
+                                            1.dp,
+                                            if (watchlistSaved) TvCinemaCrimson.copy(alpha = 0.6f) else TvCinemaStrokeMed,
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .clickable(enabled = !watchlistBusy) { toggleWatchlist() },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = when {
+                                            watchlistBusy -> "Memproses…"
+                                            watchlistSaved -> "✓ Tersimpan"
+                                            else -> "+ Daftar"
+                                        },
+                                        style = EditorialType.button.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (watchlistSaved) TvCinemaCrimson else TvFocusWhite,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            val watchlistNote = watchlistMessage
+                                ?: if (!SharedBackendClient.isLoggedIn) "Masuk dulu di Profile untuk simpan daftar" else null
+                            watchlistNote?.let { note ->
                                 Spacer(Modifier.height(Spacing.xs))
                                 Text(
-                                    text = listOfNotNull(
-                                        detail.type.takeIf { it.isNotBlank() },
-                                        detail.status.takeIf { it.isNotBlank() },
-                                        detail.score.takeIf { it > 0 }?.let { "★ $it" },
-                                        detail.duration.takeIf { it.isNotBlank() },
-                                        episodes.size.takeIf { it > 0 }?.let { "$it eps" },
-                                    ).joinToString(" · "),
+                                    text = note,
                                     style = EditorialType.caption,
-                                    color = TextSecondary,
+                                    color = TvCinemaMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                if (detail.genres.isNotEmpty()) {
-                                    Spacer(Modifier.height(Spacing.sm))
+                            }
+
+                            // Prominent playback error banner right below CTAs
+                            playError?.let { message ->
+                                Spacer(Modifier.height(Spacing.sm))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(TvCinemaCrimsonSoft)
+                                        .border(1.dp, TvCinemaCrimson.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(7.dp).background(TvCinemaCrimson, CircleShape))
+                                    Spacer(Modifier.width(Spacing.sm))
                                     Text(
-                                        text = detail.genres.take(4).joinToString(" · "),
+                                        text = friendlyErrorMessage(message),
                                         style = EditorialType.caption,
-                                        color = TextSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                        color = TvFocusWhite,
                                     )
                                 }
                             }
@@ -393,9 +570,11 @@ fun AniFamDetailScreen(
 
                     if (detail.subCount > 0 || detail.dubCount > 0) {
                         item {
-                            Spacer(Modifier.height(Spacing.lg))
+                            Spacer(Modifier.height(Spacing.md))
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Spacing.lg),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                             ) {
@@ -412,35 +591,7 @@ fun AniFamDetailScreen(
                                         detail.dubCount.takeIf { it > 0 }?.let { "$it dub" },
                                     ).joinToString(" · "),
                                     style = EditorialType.caption,
-                                    color = TextSecondary,
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        Spacer(Modifier.height(Spacing.md))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                        ) {
-                            DarkPill(
-                                text = when {
-                                    watchlistBusy -> "Memproses…"
-                                    watchlistSaved -> "Tersimpan"
-                                    else -> "Simpan"
-                                },
-                            ) { toggleWatchlist() }
-                            val watchlistNote = watchlistMessage
-                                ?: if (!SharedBackendClient.isLoggedIn) "Masuk dulu di Profile" else null
-                            watchlistNote?.let { note ->
-                                Text(
-                                    text = note,
-                                    style = EditorialType.caption,
-                                    color = TextSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                    color = TvCinemaMuted,
                                 )
                             }
                         }
@@ -449,43 +600,70 @@ fun AniFamDetailScreen(
                     if (lastWatched != null && continueEpisode != null) {
                         item {
                             Spacer(Modifier.height(Spacing.md))
-                            Row(
+                            val bannerShape = RoundedCornerShape(14.dp)
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(CardShape)
-                                    .background(SurfaceDark)
-                                    .tvClickable(focusScale = 1.02f) { playEpisode(continueEpisode) }
-                                    .padding(Spacing.md),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(horizontal = Spacing.lg)
+                                    .clip(bannerShape)
+                                    .background(TvCinemaCard)
+                                    .border(1.dp, TvCinemaStroke, bannerShape)
+                                    .tvClickable(focusScale = 1.02f) { playEpisode(continueEpisode) },
                             ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Lanjut episode terakhir",
-                                        style = EditorialType.caption,
-                                        color = TextSecondary,
-                                    )
-                                    Spacer(Modifier.height(Spacing.xxs))
-                                    Text(
-                                        text = "E${continueEpisode.number} · ${continueEpisode.title}",
-                                        style = EditorialType.headlineSm,
-                                        color = TextHeadline,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (lastWatched.positionMs > 0) {
-                                        Spacer(Modifier.height(Spacing.xxs))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(Spacing.md),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = "${lastWatched.positionLabel} · ${(lastWatched.progress * 100).toInt()}% ditonton",
-                                            style = EditorialType.caption,
-                                            color = TextSecondary,
+                                            text = "LANJUTKAN MENONTON",
+                                            style = EditorialType.caption.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                            ),
+                                            color = TvCinemaCrimson,
                                         )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = "E${continueEpisode.number} · ${continueEpisode.title.ifBlank { "Episode ${continueEpisode.number}" }}",
+                                            style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                                            color = TvFocusWhite,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (lastWatched.positionMs > 0) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "${lastWatched.positionLabel} · ${(lastWatched.progress * 100).toInt()}% ditonton",
+                                                style = EditorialType.caption,
+                                                color = TvCinemaMuted,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(Spacing.md))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(TvFocusWhite),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (busyEpisode == continueEpisode.number) {
+                                            Text("…", style = EditorialType.headlineSm, color = Ink)
+                                        } else {
+                                            PlayMark(Modifier.size(13.dp), tint = Ink)
+                                        }
                                     }
                                 }
-                                Spacer(Modifier.width(Spacing.md))
-                                if (busyEpisode == continueEpisode.number) {
-                                    Text("…", style = EditorialType.headlineSm, color = TextSecondary)
-                                } else {
-                                    PlayMark(Modifier.size(18.dp), tint = TextPrimary)
+                                Box(Modifier.fillMaxWidth().height(3.dp).background(TvCinemaStroke)) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(lastWatched.progress.coerceIn(0.03f, 1f))
+                                            .height(3.dp)
+                                            .background(TvCinemaCrimson),
+                                    )
                                 }
                             }
                         }
@@ -493,23 +671,38 @@ fun AniFamDetailScreen(
 
                     if (detail.synopsis.isNotBlank()) {
                         item {
-                            Spacer(Modifier.height(Spacing.xl))
-                            SectionEyebrow("Synopsis")
-                            Spacer(Modifier.height(Spacing.sm))
-                            Text(
-                                text = detail.synopsis,
-                                style = EditorialType.body,
-                                color = TextSecondary,
-                                maxLines = 10,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Spacer(Modifier.height(Spacing.lg))
+                            Column(Modifier.padding(horizontal = Spacing.lg)) {
+                                AniFamSectionHeading("Sinopsis")
+                                Spacer(Modifier.height(Spacing.sm))
+                                Text(
+                                    text = detail.synopsis,
+                                    style = EditorialType.bodySm,
+                                    color = TvCinemaMuted,
+                                    maxLines = 8,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
                     if (episodes.isNotEmpty()) {
                         item {
                             Spacer(Modifier.height(Spacing.xl))
-                            SectionEyebrow("Episode · ${episodes.size}")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Spacing.lg),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AniFamSectionHeading("Episode")
+                                Spacer(Modifier.width(Spacing.sm))
+                                Text(
+                                    text = "${episodes.size} episode",
+                                    style = EditorialType.caption,
+                                    color = TvCinemaMuted,
+                                )
+                            }
                             Spacer(Modifier.height(Spacing.sm))
                         }
                         items(episodes, key = { it.id }) { episode ->
@@ -518,24 +711,23 @@ fun AniFamDetailScreen(
                                 track = track,
                                 busy = busyEpisode == episode.number,
                                 selected = episode.number == selectedEpisode,
+                                progress = episodeProgress[episode.number] ?: 0f,
                                 onClick = { playEpisode(episode) },
                             )
                         }
                     }
 
-                    playError?.let { message ->
-                        item {
-                            Spacer(Modifier.height(Spacing.sm))
-                            Text(message, style = EditorialType.caption, color = TextSecondary)
-                        }
-                    }
-
                     if (related.isNotEmpty()) {
                         item {
-                            Spacer(Modifier.height(Spacing.xxl))
-                            SectionEyebrow("Related")
-                            Spacer(Modifier.height(Spacing.md))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                            Spacer(Modifier.height(Spacing.xl))
+                            Column(Modifier.padding(horizontal = Spacing.lg)) {
+                                AniFamSectionHeading("Terkait")
+                                Spacer(Modifier.height(Spacing.md))
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                                contentPadding = PaddingValues(horizontal = Spacing.lg),
+                            ) {
                                 items(related, key = { it.id }) { item ->
                                     PosterCard(
                                         title = item.title,
@@ -555,16 +747,76 @@ fun AniFamDetailScreen(
                         }
                     }
 
-                    item { Spacer(Modifier.height(Spacing.huge)) }
+                    item { Spacer(Modifier.height(Spacing.xxl)) }
                 }
             }
         }
     }
 }
 
+@Composable
+private fun AniFamTopBackBar(onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "‹ Kembali",
+            style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+            color = TvFocusWhite,
+            modifier = Modifier.tvClickable(focusScale = 1.06f, onClick = onBack),
+        )
+    }
+}
+
+@Composable
+private fun AniFamSectionHeading(title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(TvCinemaCrimson),
+        )
+        Spacer(Modifier.width(Spacing.sm))
+        Text(
+            text = title,
+            style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Bold),
+            color = TvFocusWhite,
+        )
+    }
+}
+
+@Composable
+private fun AniFamMetaChip(text: String, highlight: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (highlight) TvCinemaCrimsonSoft else TvCinemaGlassLight)
+            .border(
+                1.dp,
+                if (highlight) TvCinemaCrimson.copy(alpha = 0.5f) else TvCinemaStroke,
+                RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = text,
+            style = EditorialType.caption.copy(
+                fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+            ),
+            color = if (highlight) TvCinemaCrimson else TvFocusWhite,
+        )
+    }
+}
+
 /**
- * Episode row: number, title and per-episode sub/dub badges (the active track is
- * highlighted). Tapping it plays the episode on the best matching track.
+ * Obsidian cinema episode card: number badge, title, per-episode SUB/DUB tags,
+ * crimson watch-progress bar, and play/loading indicator.
  */
 @Composable
 private fun EpisodeRow(
@@ -572,47 +824,78 @@ private fun EpisodeRow(
     track: String,
     busy: Boolean,
     selected: Boolean,
+    progress: Float,
     onClick: () -> Unit,
 ) {
-    Column {
+    val cardShape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.lg, vertical = 4.dp)
+            .clip(cardShape)
+            .background(if (selected) TvCinemaCardRaised else TvCinemaCard)
+            .border(
+                1.dp,
+                if (selected) TvCinemaStrokeMed else TvCinemaStroke,
+                cardShape,
+            )
+            .tvClickable(focusScale = 1.02f, onClick = onClick),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .tvClickable(focusScale = 1.02f, onClick = onClick)
-                .padding(vertical = Spacing.md),
+                .padding(horizontal = Spacing.md, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = episode.number.toString().padStart(2, '0'),
-                style = EditorialType.headlineSm,
-                color = if (selected) TextHeadline else TextSecondary,
-                modifier = Modifier.width(42.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) TvCinemaCrimsonSoft else TvCinemaInk.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = episode.number.toString().padStart(2, '0'),
+                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                    color = if (selected) TvCinemaCrimson else TvCinemaMuted,
+                )
+            }
+            Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = episode.title.ifBlank { "Episode ${episode.number}" },
-                    style = EditorialType.bodySm,
-                    color = if (selected) TextHeadline else TextPrimary,
+                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                    color = TvFocusWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(Spacing.xs))
+                Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     if (episode.hasSub) TrackBadge("SUB", active = track == "sub")
                     if (episode.hasDub) TrackBadge("DUB", active = track == "dub")
                     if (!episode.hasSub && !episode.hasDub) {
-                        Text("Belum ada track", style = EditorialType.caption, color = TextSecondary)
+                        Text("Belum ada track", style = EditorialType.caption, color = TvCinemaMuted)
                     }
                 }
             }
             Spacer(Modifier.width(Spacing.sm))
             if (busy) {
-                Text("…", style = EditorialType.headlineSm, color = TextSecondary)
+                Text("…", style = EditorialType.headlineSm, color = TvFocusWhite)
             } else {
-                PlayMark(Modifier.size(12.dp), tint = if (selected) TextPrimary else TextSecondary)
+                PlayMark(Modifier.size(12.dp), tint = if (selected) TvFocusWhite else TvCinemaMuted)
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        if (progress > 0.01f) {
+            Box(Modifier.fillMaxWidth().height(2.5.dp).background(TvCinemaStroke)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(progress.coerceIn(0.03f, 1f))
+                        .height(2.5.dp)
+                        .background(TvCinemaCrimson),
+                )
+            }
+        }
     }
 }
 
@@ -620,11 +903,11 @@ private fun EpisodeRow(
 private fun TrackBadge(label: String, active: Boolean) {
     Text(
         text = label,
-        style = EditorialType.caption,
-        color = if (active) Ink else TextSecondary,
+        style = EditorialType.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+        color = if (active) Ink else TvCinemaMuted,
         modifier = Modifier
-            .clip(BadgeShape)
-            .background(if (active) TextPrimary else Graphite)
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .clip(RoundedCornerShape(5.dp))
+            .background(if (active) TvFocusWhite else TvCinemaInk.copy(alpha = 0.7f))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }

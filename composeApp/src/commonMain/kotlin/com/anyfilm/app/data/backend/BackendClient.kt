@@ -375,6 +375,11 @@ class BackendClient {
         positionMs: Long,
         posterUrl: String = "",
         durationMs: Long = 0L,
+        subjectId: String? = null,
+        se: Int? = null,
+        ep: Int? = null,
+        isSeries: Boolean? = null,
+        provider: String? = null,
     ): PlaybackSession {
         val deviceId = requireDeviceId()
         val response = call(HttpMethod.Post, "/v1/playback/handoff", buildJsonObject {
@@ -385,6 +390,11 @@ class BackendClient {
             put("posterUrl", posterUrl.take(500))
             put("positionMs", positionMs.coerceAtLeast(0L))
             put("durationMs", durationMs.coerceAtLeast(0L))
+            if (!subjectId.isNullOrBlank()) put("subjectId", subjectId.take(100))
+            if (se != null && se > 0) put("se", se)
+            if (ep != null && ep > 0) put("ep", ep)
+            if (isSeries != null) put("isSeries", isSeries)
+            if (!provider.isNullOrBlank()) put("provider", provider.take(40))
         })
         val result = BackendJson.decodeFromString(HandoffResponse.serializer(), response.bodyAsText())
         return result.session

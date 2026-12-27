@@ -1,7 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -61,13 +62,8 @@ import com.anyfilm.app.data.network.dnsProviders
 import com.anyfilm.app.data.provider.DEFAULT_REGION
 import com.anyfilm.app.data.provider.REGION_STORAGE_KEY
 import com.anyfilm.app.data.provider.appliedMovieBoxRegion
-import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.EditorialType
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
-import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
-import com.anyfilm.app.theme.Paper
 import com.anyfilm.app.theme.Slate
 import com.anyfilm.app.data.backend.devicePlatform
 import com.anyfilm.app.data.backend.deviceSupportsTv
@@ -76,9 +72,17 @@ import com.anyfilm.app.ui.tv.isTvUi
 import com.anyfilm.app.ui.tv.tvClickable
 import com.anyfilm.app.theme.Spacing
 import com.anyfilm.app.theme.Success
-import com.anyfilm.app.theme.SurfaceDark
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaGlassLight
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.ChoicePill
 import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.PairingDialog
@@ -144,6 +148,7 @@ fun ProfileScreen(
     var loggedIn by remember { mutableStateOf(SharedBackendClient.isLoggedIn) }
     var accountEmail by remember { mutableStateOf(SharedBackendClient.currentUser?.email.orEmpty()) }
     var showAccount by remember { mutableStateOf(false) }
+    var quickPairOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { DownloadStore.load() }
     val entries = DownloadStore.entries
@@ -209,29 +214,42 @@ fun ProfileScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(CanvasDark)
+            .background(TvCinemaSurface)
             .verticalScroll(rememberScrollState()),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xl),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvCinemaInk)
+                .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier.size(48.dp).background(JazeeraOrange),
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TvCinemaCrimson),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("AF", style = EditorialType.headlineSm, color = Paper, fontSize = 20.sp)
+                Text(
+                    text = "AF",
+                    style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Black, fontSize = 18.sp),
+                    color = TvFocusWhite,
+                )
             }
             Spacer(Modifier.width(Spacing.md))
             Column {
-                Text("ANYFILM", style = EditorialType.headlineMd, color = TextHeadline, letterSpacing = 1.sp)
-                Text("Streaming untuk Android", style = EditorialType.caption, color = TextSecondary)
+                Text(
+                    text = "ANYFILM",
+                    style = EditorialType.headlineMd.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp),
+                    color = TvFocusWhite,
+                )
+                Text("Streaming untuk Android", style = EditorialType.caption, color = TvCinemaMuted)
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
-        // ── Akun: login form while signed out; only the Gmail address while
-        // signed in (tapping it opens the account page). ────────────────────
+        // ── Akun & Hubungkan TV ────────────────────────────────────────────
         if (!loggedIn) {
             LoginForm(
                 onLoggedIn = {
@@ -240,24 +258,105 @@ fun ProfileScreen(
                 },
             )
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tvClickable(focusScale = 1.01f, onClickLabel = "Buka halaman akun") { showAccount = true }
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = accountEmail.ifBlank { "Akun tanpa email" },
-                    style = EditorialType.headlineSm,
-                    color = TextHeadline,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text("›", style = EditorialType.headlineSm, color = TextSecondary)
+            val cardShape = RoundedCornerShape(14.dp)
+            Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
+                // Account card
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(TvCinemaCard)
+                        .border(1.dp, TvCinemaStroke, cardShape)
+                        .tvClickable(shape = cardShape, focusScale = 1.01f, onClickLabel = "Buka halaman akun") { showAccount = true }
+                        .padding(Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val initial = accountEmail.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(TvCinemaCardRaised)
+                            .border(1.dp, TvCinemaStrokeMed, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = initial,
+                            style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Bold),
+                            color = TvFocusWhite,
+                        )
+                    }
+                    Spacer(Modifier.width(Spacing.md))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = accountEmail.ifBlank { "Akun tanpa email" },
+                            style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                            color = TvFocusWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (RealtimeHub.lastEvent != null) Success else Slate),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Kelola akun & perangkat",
+                                style = EditorialType.caption,
+                                color = TvCinemaMuted,
+                            )
+                        }
+                    }
+                    Text("›", style = EditorialType.headlineSm, color = TvCinemaMuted)
+                }
+
+                Spacer(Modifier.height(Spacing.sm))
+
+                // Prominent quick-access "Hubungkan TV (Scan QR)" card
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(TvCinemaCrimsonSoft)
+                        .border(1.dp, TvCinemaCrimson.copy(alpha = 0.55f), cardShape)
+                        .tvClickable(shape = cardShape, focusScale = 1.01f, onClickLabel = "Hubungkan TV") { quickPairOpen = true }
+                        .padding(Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(TvCinemaCrimson),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "TV",
+                            style = EditorialType.caption.copy(fontWeight = FontWeight.Black),
+                            color = TvFocusWhite,
+                        )
+                    }
+                    Spacer(Modifier.width(Spacing.md))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Hubungkan TV (Scan QR)",
+                            style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                            color = TvFocusWhite,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Scan QR di layar Android TV untuk masuk otomatis",
+                            style = EditorialType.caption,
+                            color = TvCinemaMuted,
+                        )
+                    }
+                    Text("›", style = EditorialType.headlineSm, color = TvCinemaCrimson)
+                }
             }
-            HorizontalDivider(color = HairlineDark)
         }
 
         UpdateNotice()
@@ -275,27 +374,27 @@ fun ProfileScreen(
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = item.title,
-                        style = EditorialType.headlineSm,
-                        color = TextHeadline,
+                        style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                        color = TvFocusWhite,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "${item.episodeLabel} · ${item.positionLabel}",
                         style = EditorialType.caption,
-                        color = TextSecondary,
+                        color = TvCinemaMuted,
                     )
                 }
                 Text(
                     text = "✕",
                     style = EditorialType.bodySm,
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                     modifier = Modifier
                         .tvClickable(focusScale = 1.15f) { WatchHistory.remove(item.key) }
                         .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
                 )
             }
-            HorizontalDivider(color = HairlineDark)
+            HorizontalDivider(color = TvCinemaStroke)
         }
         if (history.isNotEmpty()) {
             ActionRow("Hapus riwayat") { WatchHistory.clear() }
@@ -356,7 +455,7 @@ fun ProfileScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             DarkPill("Minta izin") {
@@ -372,13 +471,13 @@ fun ProfileScreen(
             Text(
                 text = "Izinkan lewat Pengaturan Android → Aplikasi → AnyFilm → Notifikasi.",
                 style = EditorialType.caption,
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 modifier = Modifier
                     .padding(horizontal = Spacing.lg)
                     .padding(bottom = Spacing.lg),
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         // ── Tentang Aplikasi ───────────────────────────────────────────────
         SmallSectionLabel("Tentang Aplikasi")
@@ -386,14 +485,22 @@ fun ProfileScreen(
         SettingRow("Minimum Android", "8.0")
         SettingRow("Dibuat dengan", "Compose Multiplatform")
 
-        Spacer(Modifier.height(Spacing.huge))
+        Spacer(Modifier.height(Spacing.xxl))
+    }
+
+    if (quickPairOpen) {
+        PairingDialog(
+            isTv = false,
+            onDismiss = { quickPairOpen = false },
+            onPaired = { quickPairOpen = false },
+        )
     }
 
     if (confirmClearDownloads) {
         AlertDialog(
             onDismissRequest = { confirmClearDownloads = false },
-            containerColor = SurfaceDark,
-            title = { Text("Hapus semua download?", style = EditorialType.headlineSm, color = TextHeadline) },
+            containerColor = TvCinemaCard,
+            title = { Text("Hapus semua download?", style = EditorialType.headlineSm, color = TvFocusWhite) },
             text = {
                 Text(
                     text = buildString {
@@ -405,7 +512,7 @@ fun ProfileScreen(
                         append(" Tindakan ini tidak bisa dibatalkan.")
                     },
                     style = EditorialType.bodySm,
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                 )
             },
             confirmButton = {
@@ -426,7 +533,7 @@ fun ProfileScreen(
                 Text(
                     text = "Batal",
                     style = EditorialType.button,
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                     modifier = Modifier
                         .tvClickable(focusScale = 1.06f) { confirmClearDownloads = false }
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
@@ -494,11 +601,20 @@ private fun LoginForm(onLoggedIn: () -> Unit) {
         }
     }
 
-    Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
+    val cardShape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md)
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, cardShape)
+            .padding(Spacing.md),
+    ) {
         Text(
             text = "Masuk untuk menyinkronkan riwayat, watchlist, dan perangkat.",
             style = EditorialType.bodySm,
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
         Spacer(Modifier.height(Spacing.lg))
         AccountTextField(
@@ -528,8 +644,8 @@ private fun LoginForm(onLoggedIn: () -> Unit) {
             Spacer(Modifier.height(Spacing.md))
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(Spacing.xxs),
-                color = JazeeraOrange,
-                trackColor = Graphite,
+                color = TvCinemaCrimson,
+                trackColor = TvCinemaStroke,
             )
         }
         val error = authError
@@ -542,7 +658,6 @@ private fun LoginForm(onLoggedIn: () -> Unit) {
             )
         }
     }
-    HorizontalDivider(color = HairlineDark)
 }
 
 // ── Halaman akun (dibuka dengan mengetuk alamat Gmail) ──────────────────
@@ -745,40 +860,43 @@ private fun AccountScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(CanvasDark)
+            .background(TvCinemaSurface)
             .verticalScroll(rememberScrollState()),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvCinemaInk)
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "‹ Kembali",
-                style = EditorialType.bodySm,
-                color = TextSecondary,
+                style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                color = TvFocusWhite,
                 modifier = Modifier
                     .tvClickable(focusScale = 1.04f, onClick = onBack)
                     .padding(vertical = Spacing.xs),
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.lg)) {
-            Text("AKUN", style = EditorialType.labelBlack, color = TextSecondary)
+            Text("AKUN", style = EditorialType.labelBlack, color = TvCinemaCrimson)
             Spacer(Modifier.height(Spacing.xs))
             Text(
                 text = accountEmail.ifBlank { "Akun tanpa email" },
-                style = EditorialType.headlineMd,
-                color = TextHeadline,
+                style = EditorialType.headlineMd.copy(fontWeight = FontWeight.Bold),
+                color = TvFocusWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         val deviceId = currentDeviceId
         Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
-            Text("Nama perangkat aktif", style = EditorialType.caption, color = TextSecondary)
+            Text("Nama perangkat aktif", style = EditorialType.caption, color = TvCinemaMuted)
             Spacer(Modifier.height(Spacing.xs))
             AccountTextField(
                 value = deviceName,
@@ -813,41 +931,43 @@ private fun AccountScreen(
                 }
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
-            Text("PERANGKAT", style = EditorialType.labelBlack, color = TextHeadline)
+            Text("PERANGKAT", style = EditorialType.labelBlack, color = TvFocusWhite)
             Spacer(Modifier.height(Spacing.sm))
             // Pairing is TV-initiated: the phone only scans the QR shown on the
             // TV to attach that TV to this account.
+            val pairCardShape = RoundedCornerShape(12.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(Spacing.sm))
-                    .background(SurfaceDark)
-                    .tvClickable(focusScale = 1.02f, onClickLabel = "Pairing ke TV") { pairDialogOpen = true }
+                    .clip(pairCardShape)
+                    .background(TvCinemaCrimsonSoft)
+                    .border(1.dp, TvCinemaCrimson.copy(alpha = 0.55f), pairCardShape)
+                    .tvClickable(shape = pairCardShape, focusScale = 1.02f, onClickLabel = "Hubungkan TV") { pairDialogOpen = true }
                     .padding(horizontal = Spacing.md, vertical = Spacing.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Pairing ke TV (Scan QR)",
-                        style = EditorialType.headlineSm,
-                        color = TextHeadline,
+                        text = "Hubungkan TV (Scan QR)",
+                        style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                        color = TvFocusWhite,
                     )
                     Spacer(Modifier.height(Spacing.xxs))
                     Text(
                         text = "Scan QR yang tampil di layar TV untuk menghubungkan TV ke akun ini.",
                         style = EditorialType.caption,
-                        color = TextSecondary,
+                        color = TvCinemaMuted,
                     )
                 }
                 Spacer(Modifier.width(Spacing.sm))
-                Text("›", style = EditorialType.headlineSm, color = TextSecondary)
+                Text("›", style = EditorialType.headlineSm, color = TvCinemaCrimson)
             }
             Spacer(Modifier.height(Spacing.md))
             if (devicesLoading && devices.isEmpty()) {
-                Text("Memuat perangkat…", style = EditorialType.caption, color = TextSecondary)
+                Text("Memuat perangkat…", style = EditorialType.caption, color = TvCinemaMuted)
             }
             val listError = devicesError
             if (listError != null) {
@@ -861,7 +981,7 @@ private fun AccountScreen(
                 Text(
                     text = "Belum ada perangkat terdaftar.",
                     style = EditorialType.caption,
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                 )
             }
             devices.forEach { device ->
@@ -880,10 +1000,10 @@ private fun AccountScreen(
                 )
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
-            Text("UBAH PASSWORD", style = EditorialType.labelBlack, color = TextHeadline)
+            Text("UBAH PASSWORD", style = EditorialType.labelBlack, color = TvFocusWhite)
             Spacer(Modifier.height(Spacing.sm))
             AccountTextField(
                 value = currentPasswordInput,
@@ -916,8 +1036,8 @@ private fun AccountScreen(
                 Spacer(Modifier.height(Spacing.md))
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().height(Spacing.xxs),
-                    color = JazeeraOrange,
-                    trackColor = Graphite,
+                    color = TvCinemaCrimson,
+                    trackColor = TvCinemaStroke,
                 )
             }
             val changeError = passwordError
@@ -935,7 +1055,7 @@ private fun AccountScreen(
                 Text(text = changeNotice, style = EditorialType.caption, color = Success)
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         SmallSectionLabel("Sesi")
         Row(
@@ -958,8 +1078,8 @@ private fun AccountScreen(
         if (accountBusy) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(Spacing.xxs),
-                color = JazeeraOrange,
-                trackColor = Graphite,
+                color = TvCinemaCrimson,
+                trackColor = TvCinemaStroke,
             )
         }
         val actionError = accountError
@@ -973,11 +1093,11 @@ private fun AccountScreen(
                     .padding(bottom = Spacing.md),
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
 
         BackendStatusRow(online = backendOnline)
         SettingRow("Server backend", SharedBackendClient.baseUrl)
-        Spacer(Modifier.height(Spacing.huge))
+        Spacer(Modifier.height(Spacing.xxl))
     }
 
     if (pairDialogOpen) {
@@ -985,8 +1105,6 @@ private fun AccountScreen(
             isTv = false,
             onDismiss = { pairDialogOpen = false },
             onPaired = {
-                // The TV just joined this account: refresh the device list so
-                // it shows up immediately.
                 pairDialogOpen = false
                 refreshKey += 1
             },
@@ -996,16 +1114,16 @@ private fun AccountScreen(
     if (confirmDeleteAccount) {
         AlertDialog(
             onDismissRequest = { if (!accountBusy) confirmDeleteAccount = false },
-            containerColor = SurfaceDark,
+            containerColor = TvCinemaCard,
             title = {
-                Text("Hapus akun?", style = EditorialType.headlineSm, color = TextHeadline)
+                Text("Hapus akun?", style = EditorialType.headlineSm, color = TvFocusWhite)
             },
             text = {
                 Text(
                     text = "Akun ${accountEmail.ifBlank { "ini" }} beserta perangkat, riwayat, " +
                         "dan watchlist di server akan dihapus permanen. Tindakan ini tidak bisa dibatalkan.",
                     style = EditorialType.bodySm,
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                 )
             },
             confirmButton = {
@@ -1025,7 +1143,7 @@ private fun AccountScreen(
                 Text(
                     text = "Batal",
                     style = EditorialType.button,
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                     modifier = Modifier
                         .tvClickable(focusScale = 1.06f) { confirmDeleteAccount = false }
                         .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
@@ -1036,9 +1154,7 @@ private fun AccountScreen(
 }
 
 /**
- * Selectable preference stored in AppStorage under [storageKey]. The pills
- * scroll horizontally so long labels never wrap on narrow screens; [note] can
- * show context for the current selection (e.g. "restart required").
+ * Selectable preference stored in AppStorage under [storageKey].
  */
 @Composable
 private fun ChoiceSetting(
@@ -1056,7 +1172,7 @@ private fun ChoiceSetting(
     var selected by remember(storageKey) { mutableStateOf(initial) }
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
-            Text(label, style = EditorialType.headlineSm, color = TextHeadline)
+            Text(label, style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold), color = TvFocusWhite)
             Spacer(Modifier.height(Spacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1076,10 +1192,10 @@ private fun ChoiceSetting(
             val noteText = note?.invoke(selected)
             if (noteText != null) {
                 Spacer(Modifier.height(Spacing.sm))
-                Text(text = noteText, style = EditorialType.caption, color = TextSecondary)
+                Text(text = noteText, style = EditorialType.caption, color = TvCinemaMuted)
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
     }
 }
 
@@ -1090,26 +1206,26 @@ private fun SettingRow(label: String, value: String) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = EditorialType.headlineSm, color = TextHeadline)
+            Text(label, style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold), color = TvFocusWhite)
             Spacer(Modifier.width(Spacing.lg))
             Text(
                 text = value,
                 style = EditorialType.bodySm,
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
     }
 }
 
-/** Tappable navigation row with an editorial chevron; dims when disabled. */
+/** Tappable navigation row with a chevron; dims when disabled. */
 @Composable
 private fun ActionRow(
     label: String,
@@ -1121,44 +1237,52 @@ private fun ActionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .tvClickable(enabled = enabled, focusScale = 1.01f, onClick = onClick)
-                .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
-                style = EditorialType.headlineSm,
-                color = if (enabled) TextHeadline else Slate,
+                style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                color = if (enabled) TvFocusWhite else Slate,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = "›",
                 style = EditorialType.headlineSm,
-                color = if (enabled) TextSecondary else Graphite,
+                color = if (enabled) TvCinemaMuted else Slate,
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
     }
 }
 
-/** Sub-section label: 14sp black uppercase + hairline (no orange bar). */
+/** Sub-section label with crimson accent bar. */
 @Composable
 private fun SmallSectionLabel(title: String) {
     Column(Modifier.padding(horizontal = Spacing.lg)) {
-        Spacer(Modifier.height(Spacing.xxl))
-        Text(
-            text = title.uppercase(),
-            style = EditorialType.labelBlack,
-            color = TextHeadline,
-        )
+        Spacer(Modifier.height(Spacing.xl))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(TvCinemaCrimson),
+            )
+            Spacer(Modifier.width(Spacing.sm))
+            Text(
+                text = title.uppercase(),
+                style = EditorialType.labelBlack,
+                color = TvFocusWhite,
+            )
+        }
         Spacer(Modifier.height(Spacing.sm))
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
     }
 }
 
 /**
- * Version notice from the backend. iOS cannot install updates by itself, so a
- * [AppUpdateInfo.latestVersion] different from [CURRENT_APP_VERSION] is only
- * announced together with its download URL.
+ * Version notice from the backend.
  */
 @Composable
 private fun UpdateNotice() {
@@ -1177,19 +1301,19 @@ private fun UpdateNotice() {
     Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
         Text(
             text = "Update tersedia: v${info.latestVersion}",
-            style = EditorialType.headlineSm,
-            color = JazeeraOrange,
+            style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+            color = TvCinemaCrimson,
         )
         if (info.message.isNotBlank()) {
             Spacer(Modifier.height(Spacing.xxs))
-            Text(info.message, style = EditorialType.caption, color = TextSecondary)
+            Text(info.message, style = EditorialType.caption, color = TvCinemaMuted)
         }
         if (info.url.isNotBlank()) {
             Spacer(Modifier.height(Spacing.xxs))
-            Text(info.url, style = EditorialType.caption, color = TextSecondary)
+            Text(info.url, style = EditorialType.caption, color = TvCinemaMuted)
         }
     }
-    HorizontalDivider(color = HairlineDark)
+    HorizontalDivider(color = TvCinemaStroke)
 }
 
 /** Backend connection indicator: green when the last call (or realtime event) succeeded. */
@@ -1199,7 +1323,7 @@ private fun BackendStatusRow(online: Boolean) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.lg),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -1208,56 +1332,84 @@ private fun BackendStatusRow(online: Boolean) {
                     .background(if (online) Success else Slate, CircleShape),
             )
             Spacer(Modifier.width(Spacing.sm))
-            Text("Koneksi backend", style = EditorialType.headlineSm, color = TextHeadline)
+            Text("Koneksi backend", style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold), color = TvFocusWhite)
             Spacer(Modifier.width(Spacing.lg))
             Text(
                 text = if (online) "Terhubung" else "Offline",
                 style = EditorialType.bodySm,
-                color = if (online) Success else TextSecondary,
+                color = if (online) Success else TvCinemaMuted,
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(1f),
             )
         }
-        HorizontalDivider(color = HairlineDark)
+        HorizontalDivider(color = TvCinemaStroke)
     }
 }
 
-/** Name + online/offline presence for one device; other devices can be signed out. */
+/** Paired device card with online dot, TV/HP platform badge, and per-device logout. */
 @Composable
 private fun AccountDeviceRow(
     device: AccountDevice,
     isCurrent: Boolean,
     onLogout: (() -> Unit)?,
 ) {
+    val isTvDevice = device.platform.contains("tv", ignoreCase = true)
+    val cardShape = RoundedCornerShape(12.dp)
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, cardShape)
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(Spacing.sm)
-                .background(if (device.online) Success else Slate, CircleShape),
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (device.online) Success else Slate),
         )
         Spacer(Modifier.width(Spacing.sm))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = device.name.ifBlank { "Perangkat" },
-                style = EditorialType.bodySm,
-                color = TextHeadline,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = device.name.ifBlank { "Perangkat" },
+                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                    color = TvFocusWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (isTvDevice) TvCinemaCrimsonSoft else TvCinemaGlassLight)
+                        .border(
+                            1.dp,
+                            if (isTvDevice) TvCinemaCrimson.copy(alpha = 0.5f) else TvCinemaStroke,
+                            RoundedCornerShape(5.dp),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = if (isTvDevice) "TV" else "HP",
+                        style = EditorialType.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                        color = if (isTvDevice) TvCinemaCrimson else TvFocusWhite,
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = buildString {
                     if (isCurrent) append("Perangkat ini · ")
-                    if (device.platform.isNotBlank()) {
-                        append(device.platform)
-                        append(" · ")
-                    }
                     append(if (device.online) "Online" else "Offline")
                 },
                 style = EditorialType.caption,
-                color = if (device.online) Success else TextSecondary,
+                color = if (device.online) Success else TvCinemaMuted,
             )
         }
         if (onLogout != null) {
@@ -1274,7 +1426,7 @@ private fun AccountDeviceRow(
     }
 }
 
-/** Underlined editorial input used by the account form. */
+/** Obsidian input field used by the account form. */
 @Composable
 private fun AccountTextField(
     value: String,
@@ -1284,23 +1436,30 @@ private fun AccountTextField(
     password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
 ) {
+    val fieldShape = RoundedCornerShape(10.dp)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
-        textStyle = EditorialType.body.copy(color = TextHeadline),
+        textStyle = EditorialType.body.copy(color = TvFocusWhite),
         singleLine = true,
-        cursorBrush = SolidColor(JazeeraOrange),
+        cursorBrush = SolidColor(TvCinemaCrimson),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
         decorationBox = { innerTextField ->
-            Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(fieldShape)
+                    .background(TvCinemaCardRaised)
+                    .border(1.dp, TvCinemaStroke, fieldShape)
+                    .padding(horizontal = Spacing.md, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 if (value.isEmpty()) {
-                    Text(placeholder, style = EditorialType.body, color = TextSecondary)
+                    Text(placeholder, style = EditorialType.bodySm, color = TvCinemaMuted)
                 }
                 innerTextField()
-                Spacer(Modifier.height(Spacing.sm))
-                HorizontalDivider(color = HairlineDark)
             }
         },
     )

@@ -52,7 +52,11 @@ private const val DEFAULT_MEDIA_USER_AGENT =
 
 private fun normalizePlaybackUrl(raw: String): String {
     val trimmed = raw.trim()
-    return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+    return when {
+        trimmed.startsWith("//") -> "https:$trimmed"
+        trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+        else -> trimmed
+    }
 }
 
 /**

@@ -13,35 +13,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.download.DownloadStatus
 import com.anyfilm.app.data.download.DownloadStore
-import com.anyfilm.app.theme.Amber
-import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.EditorialType
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
-import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.Spacing
-import com.anyfilm.app.theme.SurfaceDark
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvFocusWhite
 
 private val Tabs = listOf("Home", "Search", "Downloads", "Profile")
 private const val DownloadsTab = 2
 
 /**
  * Global download strip above the tab bar, shown on every screen while a
- * download is active: thin progress line, title and percent. Tapping it opens
- * Downloads. Reads the shared store so it stays live without a call-site state.
+ * download is active: thin crimson progress line, title and percent.
  */
 @Composable
 fun DownloadBanner(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier) {
@@ -55,16 +55,15 @@ fun DownloadBanner(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxWidth()
-            .background(SurfaceDark)
+            .background(TvCinemaCard)
             .clickable(onClick = onOpenDownloads),
     ) {
-        // The thin progress line doubles as the strip's top rule.
-        Box(Modifier.fillMaxWidth().height(2.dp).background(Graphite)) {
+        Box(Modifier.fillMaxWidth().height(2.5.dp).background(TvCinemaStroke)) {
             Box(
                 Modifier
                     .fillMaxWidth(progress)
-                    .height(2.dp)
-                    .background(Amber),
+                    .height(2.5.dp)
+                    .background(TvCinemaCrimson),
             )
         }
         Row(
@@ -76,7 +75,7 @@ fun DownloadBanner(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier) {
             Text(
                 text = job.title,
                 style = EditorialType.caption,
-                color = TextHeadline,
+                color = TvFocusWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -84,61 +83,70 @@ fun DownloadBanner(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = "${(progress * 100).toInt()}%",
-                style = EditorialType.caption,
-                color = Amber,
+                style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+                color = TvCinemaCrimson,
             )
         }
     }
 }
 
-/** Flat editorial tab bar: amber marker over the active label (the network
- *  active token), hairline rule above, small count badge on Downloads. */
+/** Obsidian cinema bottom bar: crimson active pill indicator, crisp white active label, live Downloads badge. */
 @Composable
 fun BottomBar(activeIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    // Read the shared store here so the badge stays live without changing the
-    // app shell's call site.
     val activeDownloads = DownloadStore.active.count {
         it.status == DownloadStatus.Running || it.status == DownloadStatus.Queued
     }
-    Column(modifier.fillMaxWidth()) {
-        HorizontalDivider(color = HairlineDark)
+    Column(modifier.fillMaxWidth().background(TvCinemaInk)) {
+        HorizontalDivider(color = TvCinemaStroke)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CanvasDark)
-                .padding(top = Spacing.sm, bottom = Spacing.md),
+                .padding(top = Spacing.xs, bottom = Spacing.md),
         ) {
             Tabs.forEachIndexed { index, label ->
                 val active = index == activeIndex
                 Column(
-                    modifier = Modifier.weight(1f).clickable { onSelect(index) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
                         Modifier
                             .width(24.dp)
-                            .height(2.dp)
-                            .background(if (active) Amber else Color.Transparent),
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(if (active) TvCinemaCrimson else Color.Transparent),
                     )
-                    Spacer(Modifier.height(Spacing.sm))
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
                         Text(
                             text = label,
-                            style = EditorialType.caption,
-                            color = if (active) Amber else TextSecondary,
+                            style = EditorialType.caption.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (active) TvFocusWhite else TvCinemaMuted,
                         )
                         if (index == DownloadsTab && activeDownloads > 0) {
                             Box(
-                                modifier = Modifier.size(14.dp).background(Amber, CircleShape),
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(TvCinemaCrimson),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = activeDownloads.toString(),
-                                    style = EditorialType.caption.copy(fontSize = 9.sp, lineHeight = 9.sp),
-                                    color = Ink,
+                                    style = EditorialType.caption.copy(
+                                        fontSize = 9.sp,
+                                        lineHeight = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = TvFocusWhite,
                                 )
                             }
                         }

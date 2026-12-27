@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -32,41 +35,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.AppStorage
 import com.anyfilm.app.data.ArchiveApi
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.Provider
-import com.anyfilm.app.data.TrendingTopics
 import com.anyfilm.app.data.WatchEntry
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.provider.MovieBoxSection
 import com.anyfilm.app.data.provider.SharedAniFamClient
 import com.anyfilm.app.data.provider.SharedMovieBoxClient
-import com.anyfilm.app.theme.CanvasDark
-import com.anyfilm.app.theme.CardShape
+import com.anyfilm.app.theme.AppFontFamily
 import com.anyfilm.app.theme.EditorialType
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
-import com.anyfilm.app.theme.JazeeraOrange
-import com.anyfilm.app.theme.Slate
+import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.Spacing
-import com.anyfilm.app.theme.SurfaceHigher
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
-import com.anyfilm.app.ui.components.CaptionStrip
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaGlassLight
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.EditorialSkeleton
 import com.anyfilm.app.ui.components.ErrorBlock
-import com.anyfilm.app.ui.components.HeroStory
-import com.anyfilm.app.ui.components.Masthead
-import com.anyfilm.app.ui.components.MostPopularRow
 import com.anyfilm.app.ui.components.NetworkImage
 import com.anyfilm.app.ui.components.PlayMark
-import com.anyfilm.app.ui.components.PosterCard
-import com.anyfilm.app.ui.components.SectionEyebrow
-import com.anyfilm.app.ui.components.TrendingStrip
 import com.anyfilm.app.ui.tv.TvHomeContent
 import com.anyfilm.app.ui.tv.isTvUi
 import kotlinx.coroutines.CancellationException
@@ -276,39 +279,23 @@ fun HomeScreen(
         return
     }
 
+    val validHistory = remember(WatchHistory.entries) {
+        WatchHistory.entries
+            .filter { it.title.isNotBlank() && (it.subjectId.isNotBlank() || it.streamUrl.isNotBlank()) }
+            .distinctBy { it.key.ifBlank { "${it.subjectId}:${it.se}:${it.ep}:${it.streamUrl}" } }
+    }
+
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { if (!loading && !refreshing) reload++ },
-        modifier = modifier.fillMaxSize().background(CanvasDark),
+        modifier = modifier.fillMaxSize().background(TvCinemaSurface),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
         ) {
-            Masthead(onSearch = onSearch)
-            TrendingStrip(TrendingTopics)
-            CaptionStrip(
-                label = "Katalog",
-                text = "Film Indonesia, drama Korea, anime & film publik Internet Archive",
-            )
-
-            val history = WatchHistory.entries
-            if (history.isNotEmpty()) {
-                Column(Modifier.padding(horizontal = Spacing.lg)) {
-                    Spacer(Modifier.height(Spacing.xxl))
-                    SectionEyebrow("Lanjutkan menonton")
-                    Spacer(Modifier.height(Spacing.lg))
-                }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-                    contentPadding = PaddingValues(horizontal = Spacing.lg),
-                ) {
-                    items(history.take(10), key = { it.key }) { entry ->
-                        ResumeCard(entry) { onResume(entry) }
-                    }
-                }
-            }
+            CinemaMobileTopBar(onSearch = onSearch)
 
             when {
                 loading -> EditorialSkeleton()
@@ -326,15 +313,35 @@ fun HomeScreen(
                     )
 
                     if (hero != null) {
+                        val heroResume = validHistory.firstOrNull {
+                            it.subjectId == hero.id || it.title.equals(hero.title, ignoreCase = true)
+                        }
+                        MobileHeroBanner(
+                            movie = hero,
+                            hasResume = heroResume != null,
+                            onPlay = {
+                                if (heroResume != null) onResume(heroResume) else onOpen(hero)
+                            },
+                            onInfo = { onOpen(hero) },
+                        )
+                    }
+
+                    if (validHistory.isNotEmpty()) {
                         Column(Modifier.padding(horizontal = Spacing.lg)) {
                             Spacer(Modifier.height(Spacing.xl))
-                            HeroStory(
-                                kicker = "Utama",
-                                title = hero.title,
-                                meta = listOfNotNull(hero.year, providerLabel(hero.provider)).joinToString(" · "),
-                                posterUrl = hero.posterUrl,
-                                onClick = { onOpen(hero) },
-                            )
+                            CinemaSectionTitle("Lanjutkan menonton")
+                            Spacer(Modifier.height(Spacing.md))
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                            contentPadding = PaddingValues(horizontal = Spacing.lg),
+                        ) {
+                            items(
+                                items = validHistory.take(10),
+                                key = { it.key.ifBlank { "${it.subjectId}:${it.se}:${it.ep}:${it.streamUrl}" } },
+                            ) { entry ->
+                                ResumeCard(entry) { onResume(entry) }
+                            }
                         }
                     }
 
@@ -382,11 +389,232 @@ fun HomeScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(Spacing.huge))
+                        Spacer(Modifier.height(Spacing.xxl))
                     }
                 }
             }
         }
+    }
+}
+
+/** Sleek obsidian cinema top bar for mobile home. */
+@Composable
+private fun CinemaMobileTopBar(onSearch: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TvCinemaInk)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(TvCinemaCrimson),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "AF",
+                style = EditorialType.headlineSm.copy(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 13.sp,
+                ),
+                color = TvFocusWhite,
+            )
+        }
+        Spacer(Modifier.width(Spacing.sm))
+        Text(
+            text = "ANYFILM",
+            style = EditorialType.headlineSm.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.4.sp,
+            ),
+            color = TvFocusWhite,
+        )
+        Spacer(Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(percent = 50))
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, RoundedCornerShape(percent = 50))
+                .clickable(onClick = onSearch)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Cari film…",
+                style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = TvCinemaMuted,
+            )
+        }
+    }
+}
+
+/** Full-bleed Netflix-style mobile hero banner with layered scrim and dual CTAs. */
+@Composable
+private fun MobileHeroBanner(
+    movie: Movie,
+    hasResume: Boolean,
+    onPlay: () -> Unit,
+    onInfo: () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+            .aspectRatio(0.76f)
+            .clip(shape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStrokeMed, shape)
+            .clickable(onClick = onInfo),
+    ) {
+        if (movie.posterUrl.isNotBlank()) {
+            NetworkImage(
+                url = movie.posterUrl,
+                modifier = Modifier.fillMaxSize(),
+                contentDescription = movie.title,
+            )
+        }
+        // Multi-stop dark cinema scrim for crisp legibility over bright artwork.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to TvCinemaInk.copy(alpha = 0.25f),
+                        0.42f to Color.Transparent,
+                        0.68f to TvCinemaInk.copy(alpha = 0.72f),
+                        0.88f to TvCinemaInk.copy(alpha = 0.94f),
+                        1.0f to TvCinemaInk,
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(Spacing.lg),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(TvCinemaCrimsonSoft)
+                        .border(1.dp, TvCinemaCrimson.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "UTAMA",
+                        style = EditorialType.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                        color = TvCinemaCrimson,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(TvCinemaGlassLight)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = providerLabel(movie.provider),
+                        style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
+                        color = TvFocusWhite,
+                    )
+                }
+                movie.year?.takeIf { it.isNotBlank() }?.let { year ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(TvCinemaGlassLight)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = year,
+                            style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
+                            color = TvFocusWhite,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(Spacing.sm))
+            Text(
+                text = movie.title,
+                style = EditorialType.headlineLg.copy(fontWeight = FontWeight.ExtraBold),
+                color = TvFocusWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(Spacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                // High-contrast pure white Play CTA
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TvFocusWhite)
+                        .clickable(onClick = onPlay),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayMark(Modifier.size(13.dp), tint = Ink)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (hasResume) "Lanjutkan" else "Putar",
+                        style = EditorialType.button.copy(fontWeight = FontWeight.Bold),
+                        color = Ink,
+                    )
+                }
+                // Frosted glass Info CTA
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TvCinemaGlassLight)
+                        .border(1.dp, TvCinemaStrokeMed, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onInfo),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Info",
+                        style = EditorialType.button.copy(fontWeight = FontWeight.SemiBold),
+                        color = TvFocusWhite,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CinemaSectionTitle(title: String, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(3.5.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(TvCinemaCrimson),
+        )
+        Spacer(Modifier.width(Spacing.sm))
+        Text(
+            text = title,
+            style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Bold),
+            color = TvFocusWhite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -405,17 +633,19 @@ private fun RailSection(
     modifier: Modifier = Modifier,
     railLimit: Int = Int.MAX_VALUE,
 ) {
-    val railItems = movies.filterNot { it.sameAs(hero) }
+    val railItems = remember(movies, hero) {
+        movies.filterNot { it.sameAs(hero) }.distinctBy { "${it.provider}:${it.id}" }
+    }
     if (railItems.isEmpty()) return
     Column(modifier.padding(horizontal = Spacing.lg)) {
-        Spacer(Modifier.height(Spacing.xxl))
+        Spacer(Modifier.height(Spacing.xl))
         SectionHeader(
             title = title,
             count = railItems.size,
             expanded = expanded,
             onToggle = onToggleExpanded,
         )
-        Spacer(Modifier.height(Spacing.lg))
+        Spacer(Modifier.height(Spacing.md))
         if (expanded) {
             ExpandedSection(movies = railItems, onOpen = onOpen, onCollapse = onToggleExpanded)
         }
@@ -425,8 +655,11 @@ private fun RailSection(
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
             contentPadding = PaddingValues(horizontal = Spacing.lg),
         ) {
-            items(railItems.take(railLimit)) { item ->
-                PosterCard(
+            items(
+                items = railItems.take(railLimit),
+                key = { "${it.provider}:${it.id}" },
+            ) { item ->
+                MobilePosterCard(
                     title = item.title,
                     meta = item.year ?: providerLabel(item.provider),
                     posterUrl = item.posterUrl,
@@ -437,7 +670,56 @@ private fun RailSection(
     }
 }
 
-/** Ranked text column: numbers carry the hierarchy, posters stay out of the way. */
+/** Mobile 2:3 cinema poster card with rounded corners and subtle border. */
+@Composable
+private fun MobilePosterCard(
+    title: String,
+    meta: String,
+    posterUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(12.dp)
+    Column(modifier.width(126.dp).clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(cardShape)
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, cardShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (posterUrl.isNotBlank()) {
+                NetworkImage(
+                    url = posterUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    contentDescription = title,
+                )
+            } else {
+                PlayMark(Modifier.size(22.dp), tint = TvCinemaMuted)
+            }
+        }
+        Spacer(Modifier.height(Spacing.xs))
+        Text(
+            text = title,
+            style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+            color = TvFocusWhite,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = meta,
+            style = EditorialType.caption,
+            color = TvCinemaMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Ranked list: bold crimson/muted rank numerals on obsidian card rows. */
 @Composable
 private fun RankingSection(
     title: String,
@@ -448,36 +730,86 @@ private fun RankingSection(
     onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ranked = movies.filterNot { it.sameAs(hero) }
+    val ranked = remember(movies, hero) {
+        movies.filterNot { it.sameAs(hero) }.distinctBy { "${it.provider}:${it.id}" }
+    }
     if (ranked.isEmpty()) return
     Column(modifier.padding(horizontal = Spacing.lg)) {
-        Spacer(Modifier.height(Spacing.xxl))
+        Spacer(Modifier.height(Spacing.xl))
         SectionHeader(
             title = title,
             count = ranked.size,
             expanded = expanded,
             onToggle = onToggleExpanded,
         )
-        Spacer(Modifier.height(Spacing.sm))
+        Spacer(Modifier.height(Spacing.md))
         if (expanded) {
-            Spacer(Modifier.height(Spacing.sm))
             ExpandedSection(movies = ranked, onOpen = onOpen, onCollapse = onToggleExpanded)
-        }
-    }
-    if (!expanded) {
-        ranked.take(8).forEachIndexed { rank, item ->
-            MostPopularRow(
-                rank = rank + 1,
-                title = item.title,
-                meta = item.year ?: providerLabel(item.provider),
-                modifier = Modifier.padding(horizontal = Spacing.lg),
-                onClick = { onOpen(item) },
-            )
+        } else {
+            val containerShape = RoundedCornerShape(14.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(containerShape)
+                    .background(TvCinemaCard)
+                    .border(1.dp, TvCinemaStroke, containerShape),
+            ) {
+                ranked.take(8).forEachIndexed { index, item ->
+                    val rank = index + 1
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpen(item) }
+                            .padding(horizontal = Spacing.md, vertical = Spacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = rank.toString().padStart(2, '0'),
+                            style = EditorialType.headlineMd.copy(fontWeight = FontWeight.Black),
+                            color = if (rank <= 3) TvCinemaCrimson else TvCinemaMuted,
+                            modifier = Modifier.width(38.dp),
+                        )
+                        if (item.posterUrl.isNotBlank()) {
+                            NetworkImage(
+                                url = item.posterUrl,
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(6.dp)),
+                                contentDescription = item.title,
+                            )
+                            Spacer(Modifier.width(Spacing.md))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                                color = TvFocusWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = item.year ?: providerLabel(item.provider),
+                                style = EditorialType.caption,
+                                color = TvCinemaMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(Spacing.sm))
+                        Text("›", style = EditorialType.headlineSm, color = TvCinemaMuted)
+                    }
+                    if (index < ranked.take(8).lastIndex) {
+                        HorizontalDivider(color = TvCinemaStroke)
+                    }
+                }
+            }
         }
     }
 }
 
-/** Latest-episode block: 16:9 thumbs under an eyebrow. */
+/** Latest-episode block: crisp 2:3 / landscape cards under obsidian section title. */
 @Composable
 private fun EpisodeSection(
     title: String,
@@ -487,18 +819,19 @@ private fun EpisodeSection(
 ) {
     if (movies.isEmpty()) return
     Column(modifier.padding(horizontal = Spacing.lg)) {
-        Spacer(Modifier.height(Spacing.xxl))
-        SectionEyebrow(title)
-        Spacer(Modifier.height(Spacing.sm))
-    }
-    movies.forEach { item ->
-        EpisodeRow(
-            title = item.title,
-            meta = listOfNotNull(item.year, "AniFam").joinToString(" · "),
-            thumbUrl = item.posterUrl,
-            modifier = Modifier.padding(horizontal = Spacing.lg),
-            onClick = { onOpen(item) },
-        )
+        Spacer(Modifier.height(Spacing.xl))
+        CinemaSectionTitle(title)
+        Spacer(Modifier.height(Spacing.md))
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            movies.forEach { item ->
+                EpisodeRow(
+                    title = item.title,
+                    meta = listOfNotNull(item.year, "AniFam").joinToString(" · "),
+                    thumbUrl = item.posterUrl,
+                    onClick = { onOpen(item) },
+                )
+            }
+        }
     }
 }
 
@@ -512,22 +845,23 @@ private fun SectionHeader(
     modifier: Modifier = Modifier,
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            SectionEyebrow(title)
-        }
+        CinemaSectionTitle(title, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(Spacing.sm))
         Text(
-            text = if (expanded) "Tutup" else "See All · $count",
-            style = EditorialType.caption,
-            color = if (expanded) TextSecondary else TextHeadline,
+            text = if (expanded) "Tutup" else "Lihat semua · $count",
+            style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = if (expanded) TvCinemaMuted else TvFocusWhite,
             modifier = Modifier
-                .clip(CardShape)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, RoundedCornerShape(percent = 50))
                 .clickable(onClick = onToggle)
-                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                .padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
 }
 
-/** Full section contents shown in place of the rail: a plain 3-column poster grid. */
+/** Full section contents shown in place of the rail: a clean 3-column poster grid. */
 @Composable
 private fun ExpandedSection(
     movies: List<Movie>,
@@ -539,7 +873,7 @@ private fun ExpandedSection(
         Text(
             text = "${movies.size} judul",
             style = EditorialType.caption,
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
         Spacer(Modifier.height(Spacing.md))
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.lg)) {
@@ -571,13 +905,15 @@ private fun GridPosterTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tileShape = RoundedCornerShape(10.dp)
     Column(modifier.clickable(onClick = onClick)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(CardShape)
-                .background(SurfaceHigher),
+                .clip(tileShape)
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, tileShape),
         ) {
             NetworkImage(
                 url = item.posterUrl,
@@ -585,26 +921,26 @@ private fun GridPosterTile(
                 contentDescription = item.title,
             )
         }
-        Spacer(Modifier.height(Spacing.sm))
+        Spacer(Modifier.height(Spacing.xs))
         Text(
             text = item.title,
-            style = EditorialType.headlineSm,
-            color = TextHeadline,
+            style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+            color = TvFocusWhite,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(Spacing.xxs))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = item.year ?: providerLabel(item.provider),
             style = EditorialType.caption,
-            color = TextSecondary,
+            color = TvCinemaMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** Latest-episode row: a 16:9 thumb next to the title, closed by a hairline. */
+/** Latest-episode card row. */
 @Composable
 private fun EpisodeRow(
     title: String,
@@ -613,48 +949,51 @@ private fun EpisodeRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
 ) {
-    Column(modifier.fillMaxWidth()) {
-        Row(
+    val rowShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, rowShape)
+            .clickable(onClick = onClick)
+            .padding(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(vertical = Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
+                .width(108.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(TvCinemaCardRaised),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(120.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(CardShape)
-                    .background(SurfaceHigher),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (thumbUrl.isNotBlank()) {
-                    NetworkImage(thumbUrl, Modifier.fillMaxSize())
-                } else {
-                    PlayMark(Modifier.size(20.dp), tint = Slate)
-                }
-            }
-            Spacer(Modifier.width(Spacing.md))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = EditorialType.headlineSm,
-                    color = TextHeadline,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(Spacing.xxs))
-                Text(
-                    text = meta,
-                    style = EditorialType.caption,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (thumbUrl.isNotBlank()) {
+                NetworkImage(thumbUrl, Modifier.fillMaxSize(), contentDescription = title)
+            } else {
+                PlayMark(Modifier.size(18.dp), tint = TvCinemaMuted)
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        Spacer(Modifier.width(Spacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                color = TvFocusWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = meta,
+                style = EditorialType.caption,
+                color = TvCinemaMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(Spacing.sm))
+        PlayMark(Modifier.size(12.dp), tint = TvCinemaMuted)
     }
 }
 
@@ -665,27 +1004,40 @@ private fun ProviderNotice(
     modifier: Modifier = Modifier,
     onRetry: () -> Unit = {},
 ) {
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = Spacing.lg)
-            .clip(CardShape)
-            .background(SurfaceHigher)
+            .clip(shape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, shape)
             .clickable(onClick = onRetry)
             .padding(horizontal = Spacing.md, vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(3.dp).height(14.dp).background(Slate))
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(TvCinemaCrimson),
+        )
         Spacer(Modifier.width(Spacing.sm))
         Text(
             text = message,
             style = EditorialType.caption,
-            color = TextSecondary,
+            color = TvCinemaMuted,
             modifier = Modifier.weight(1f),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Text("Coba lagi", style = EditorialType.caption, color = TextHeadline)
+        Spacer(Modifier.width(Spacing.sm))
+        Text(
+            text = "Coba lagi",
+            style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = TvFocusWhite,
+        )
     }
 }
 
@@ -693,43 +1045,109 @@ private fun ProviderNotice(
 @Composable
 private fun HomeEmptyState(onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.huge)) {
-        Text("Belum ada tayangan", style = EditorialType.headlineMd, color = TextHeadline)
+        Text("Belum ada tayangan", style = EditorialType.headlineMd, color = TvFocusWhite)
         Spacer(Modifier.height(Spacing.sm))
         Text(
             text = "Feed sedang kosong. Tarik ke bawah untuk memuat ulang atau coba lagi nanti.",
             style = EditorialType.bodySm,
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
         Spacer(Modifier.height(Spacing.lg))
         DarkPill("Muat ulang", onClick = onRetry)
     }
 }
 
-/** Continue-watching card: poster, progress hairline and last position. */
+/**
+ * Continue-watching card: crisp 2:3 portrait poster with layered bottom scrim,
+ * play badge, title/episode subtitle, and vivid crimson progress bar.
+ */
 @Composable
 private fun ResumeCard(entry: WatchEntry, onClick: () -> Unit) {
-    Column(Modifier.width(132.dp).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(CardShape).background(SurfaceHigher)) {
-            if (entry.posterUrl.isNotBlank()) {
-                NetworkImage(entry.posterUrl, Modifier.fillMaxSize())
-            }
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Graphite)) {
-                Box(Modifier.fillMaxWidth(entry.progress).height(3.dp).background(JazeeraOrange))
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = Modifier
+            .width(136.dp)
+            .aspectRatio(2f / 3f)
+            .clip(shape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, shape)
+            .clickable(onClick = onClick),
+    ) {
+        if (entry.posterUrl.isNotBlank()) {
+            NetworkImage(
+                url = entry.posterUrl,
+                modifier = Modifier.fillMaxSize(),
+                contentDescription = entry.title,
+            )
+        }
+        // Bottom gradient scrim so title & episode subtitle are always legible.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.45f to TvCinemaInk.copy(alpha = 0.25f),
+                        0.76f to TvCinemaInk.copy(alpha = 0.85f),
+                        1.0f to TvCinemaInk.copy(alpha = 0.96f),
+                    ),
+                ),
+        )
+        // Translucent centered play badge
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(TvCinemaInk.copy(alpha = 0.65f))
+                .border(1.dp, TvFocusWhite.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayMark(Modifier.size(14.dp), tint = TvFocusWhite)
+        }
+        // Title & episode/position caption above the crimson progress bar
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(start = Spacing.sm, end = Spacing.sm, bottom = 10.dp),
+        ) {
+            Text(
+                text = entry.title,
+                style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+                color = TvFocusWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = listOfNotNull(
+                entry.episodeLabel.takeIf { it.isNotBlank() },
+                entry.positionLabel.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = EditorialType.caption.copy(fontSize = 10.sp),
+                    color = TvCinemaMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        Spacer(Modifier.height(Spacing.sm))
-        Text(
-            text = entry.title,
-            style = EditorialType.headlineSm,
-            color = TextHeadline,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(Spacing.xxs))
-        Text(
-            text = "${entry.episodeLabel} · ${entry.positionLabel}",
-            style = EditorialType.caption,
-            color = TextSecondary,
-        )
+        // Vivid crimson progress bar pinned to bottom
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(3.5.dp)
+                .background(TvCinemaStroke),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(entry.progress.coerceIn(0.03f, 1f))
+                    .height(3.5.dp)
+                    .background(TvCinemaCrimson),
+            )
+        }
     }
 }

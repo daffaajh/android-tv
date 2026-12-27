@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,16 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,15 +53,19 @@ import com.anyfilm.app.PlatformBackHandler
 import com.anyfilm.app.data.backend.PairingInitiateResponse
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.theme.AppFontFamily
-import com.anyfilm.app.theme.CanvasDark
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.Ink
-import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
 import com.anyfilm.app.theme.Spacing
 import com.anyfilm.app.theme.Success
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.QrCodeView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -75,9 +76,8 @@ private const val TV_PAIRING_DONE_HOLD_MS = 1_200L
 private const val TV_PAIRING_RENEW_DELAY_MS = 1_500L
 private const val TV_PAIRING_MAX_AUTO_RENEWS = 3
 
-private val QrCardSize = 320.dp
-private val QrFrameWidth = 8.dp
-private val QrContentPadding = 14.dp
+private val QrCardSize = 328.dp
+private val QrContentPadding = 20.dp
 
 private const val MSG_INITIATE_FAILED =
     "Tidak bisa membuat QR. Periksa koneksi internet TV, lalu coba lagi."
@@ -252,23 +252,22 @@ fun TvPairingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CanvasDark)
-            .drawWithContent {
-                drawContent()
-                // Static warm ambience; drawn once per frame only when the
-                // content itself redraws, never drives recomposition.
+            .background(TvCinemaInk)
+            .drawBehind {
+                // Subtle obsidian-cinema ambient vignette strictly BEHIND content
+                // so the pure-white QR card is never tinted or dimmed.
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF3A2410), Color(0x00000000)),
-                        center = Offset(size.width * 0.30f, size.height * 0.52f),
-                        radius = size.width * 0.46f,
+                        colors = listOf(TvCinemaCrimson.copy(alpha = 0.11f), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.14f),
+                        radius = size.width * 0.44f,
                     ),
                 )
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF2A1708), Color(0x00000000)),
-                        center = Offset(size.width * 0.88f, size.height * 0.08f),
-                        radius = size.width * 0.30f,
+                        colors = listOf(TvCinemaSurface.copy(alpha = 0.85f), Color.Transparent),
+                        center = Offset(size.width * 0.28f, size.height * 0.54f),
+                        radius = size.width * 0.42f,
                     ),
                 )
             },
@@ -287,16 +286,21 @@ fun TvPairingScreen(
                     Box(
                         modifier = Modifier
                             .focusRequester(backFocus)
-                            .tvClickable(shape = TvPillShape, focusScale = 1.06f) { if (!done) onBack() }
-                            .background(Color.White.copy(alpha = 0.08f), TvPillShape)
+                            .tvClickable(
+                                shape = TvPillShape,
+                                focusScale = 1.06f,
+                                glowColor = TvFocusWhite,
+                            ) { if (!done) onBack() }
+                            .background(TvCinemaCardRaised, TvPillShape)
+                            .border(1.dp, TvCinemaStroke, TvPillShape)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Text(
                             text = "← Kembali",
-                            color = TextHeadline,
+                            color = TvFocusWhite,
                             fontFamily = AppFontFamily,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                     Spacer(Modifier.width(Spacing.lg))
@@ -304,12 +308,12 @@ fun TvPairingScreen(
                 Box(
                     modifier = Modifier
                         .size(30.dp)
-                        .background(JazeeraOrange, RoundedCornerShape(7.dp)),
+                        .background(TvCinemaCrimson, RoundedCornerShape(7.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "AF",
-                        color = Ink,
+                        color = TvFocusWhite,
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.Black,
                         fontSize = 13.sp,
@@ -318,7 +322,7 @@ fun TvPairingScreen(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "ANYFILM",
-                    color = TextHeadline,
+                    color = TvFocusWhite,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Black,
                     fontSize = 16.sp,
@@ -327,7 +331,7 @@ fun TvPairingScreen(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "·  PAIRING TV",
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                     fontFamily = AppFontFamily,
                     fontSize = 12.sp,
                     letterSpacing = 1.5.sp,
@@ -335,12 +339,13 @@ fun TvPairingScreen(
                 Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier
-                        .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+                        .background(TvCinemaCardRaised, RoundedCornerShape(8.dp))
+                        .border(1.dp, TvCinemaStroke, RoundedCornerShape(8.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     Text(
                         text = "UNTUK TV",
-                        color = TextSecondary,
+                        color = TvCinemaMuted,
                         fontFamily = AppFontFamily,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -381,11 +386,11 @@ fun TvPairingScreen(
                             hasError -> "Koneksi terputus"
                             else -> "Pindai QR dari HP"
                         },
-                        color = TextHeadline,
+                        color = TvFocusWhite,
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 34.sp,
-                        lineHeight = 40.sp,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 36.sp,
+                        lineHeight = 42.sp,
                     )
                     Spacer(Modifier.height(10.dp))
                     when {
@@ -394,7 +399,7 @@ fun TvPairingScreen(
                                 text = doneName?.takeIf { it.isNotBlank() }
                                     ?.let { "$it terhubung. Membuka beranda…" }
                                     ?: "Akun kamu sudah aktif di TV ini. Membuka beranda…",
-                                color = TextSecondary,
+                                color = TvCinemaMuted,
                                 fontFamily = AppFontFamily,
                                 fontSize = 16.sp,
                                 lineHeight = 24.sp,
@@ -421,19 +426,19 @@ fun TvPairingScreen(
                         else -> {
                             Text(
                                 text = "Buka AnyFilm di HP yang sudah login, lalu pindai QR ini.",
-                                color = TextSecondary,
+                                color = TvCinemaMuted,
                                 fontFamily = AppFontFamily,
                                 fontSize = 16.sp,
                                 lineHeight = 24.sp,
                             )
                             Spacer(Modifier.height(18.dp))
                             InstructionStep("1", "Buka AnyFilm di HP → ketuk email/akun → Perangkat")
-                            InstructionStep("2", "pilih “Pairing ke TV” lalu scan QR ini")
+                            InstructionStep("2", "Pilih “Pairing ke TV” lalu scan QR ini")
                             InstructionStep("3", "TV otomatis masuk ke beranda")
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 text = "Pairing hanya bisa dari HP yang sudah login.",
-                                color = TextSecondary.copy(alpha = 0.85f),
+                                color = TvCinemaMuted.copy(alpha = 0.85f),
                                 fontFamily = AppFontFamily,
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp,
@@ -452,7 +457,7 @@ fun TvPairingScreen(
                             }
                             Text(
                                 text = statusText.ifBlank { if (done) "Terhubung" else "Menyiapkan QR…" },
-                                color = if (done) Success else TextSecondary,
+                                color = if (done) Success else TvCinemaMuted,
                                 fontFamily = AppFontFamily,
                                 fontSize = 14.sp,
                                 fontWeight = if (done) FontWeight.SemiBold else FontWeight.Normal,
@@ -470,7 +475,7 @@ fun TvPairingScreen(
                     onBack != null -> "Tekan Kembali untuk keluar · OK untuk konfirmasi"
                     else -> "Layar ini akan lanjut otomatis setelah terhubung"
                 },
-                color = TextSecondary.copy(alpha = 0.62f),
+                color = TvCinemaMuted.copy(alpha = 0.72f),
                 fontFamily = AppFontFamily,
                 fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth(),
@@ -481,80 +486,40 @@ fun TvPairingScreen(
 }
 
 /**
- * The QR "hero" tile: a breathing warm glow frame around a pure white card so
- * the black modules keep maximum contrast at TV distance.
+ * High-contrast QR tile: pure solid `#FFFFFF` card with generous quiet-zone
+ * padding and pure `#000000` modules — zero overlays or scrims over the QR.
  */
 @Composable
 private fun QrPanel(session: PairingInitiateResponse?, done: Boolean, failed: Boolean) {
-    val cardShape = RoundedCornerShape(28.dp)
-    val glowTransition = rememberInfiniteTransition(label = "qr-glow")
-    val glowAlpha by glowTransition.animateFloat(
-        initialValue = 0.70f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "qr-glow-alpha",
-    )
+    val cardShape = RoundedCornerShape(24.dp)
     Box(
         modifier = Modifier
-            .size(QrCardSize + QrFrameWidth * 2)
-            .drawBehind {
-                // Read in the draw phase only: a subtle breathing glow that
-                // never triggers recomposition.
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            TvGlowColor.copy(alpha = 0.58f * glowAlpha),
-                            JazeeraOrange.copy(alpha = 0.22f * glowAlpha),
-                            TvGlowColor.copy(alpha = 0.46f * glowAlpha),
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    ),
-                    cornerRadius = CornerRadius(36.dp.toPx(), 36.dp.toPx()),
-                )
-            }
-            .padding(QrFrameWidth),
+            .size(QrCardSize)
+            .clip(cardShape)
+            .background(Color.White)
+            .border(2.dp, TvCinemaStrokeMed, cardShape)
+            .padding(QrContentPadding),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .shadow(
-                    elevation = 24.dp,
-                    shape = cardShape,
-                    clip = false,
-                    ambientColor = TvGlowColor,
-                    spotColor = TvGlowColor,
+        when {
+            done -> DoneBadge()
+            failed -> QrUnavailable()
+            session == null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = TvCinemaCrimson, strokeWidth = 3.dp)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "Menyiapkan QR…",
+                    color = TvCinemaCard,
+                    fontFamily = AppFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-                .clip(cardShape)
-                .background(Color.White)
-                .padding(QrContentPadding),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                done -> DoneBadge()
-                failed -> QrUnavailable()
-                session == null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = JazeeraOrange, strokeWidth = 3.dp)
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "Menyiapkan QR…",
-                        color = Color(0xFF444444),
-                        fontFamily = AppFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                else -> {
-                    QrCodeView(
-                        data = pairingQrPayload(session),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    QrCornerBrackets()
-                }
+            }
+            else -> {
+                QrCodeView(
+                    data = pairingQrPayload(session),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }
@@ -569,34 +534,6 @@ private fun pairingQrPayload(session: PairingInitiateResponse): String {
     val payload = session.qrPayload.trim()
     if (payload.isNotEmpty()) return payload
     return "anyfilm://pair?token=${session.qrToken}&server=${session.serverUrl}"
-}
-
-/** Static corner brackets drawn in the QR quiet zone; they never cover modules. */
-@Composable
-private fun QrCornerBrackets() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawWithContent {
-                drawContent()
-                val inset = 2.dp.toPx()
-                val len = 20.dp.toPx()
-                val sw = 3.dp.toPx()
-                val c = JazeeraOrange
-                val left = inset
-                val top = inset
-                val right = size.width - inset
-                val bottom = size.height - inset
-                drawLine(c, Offset(left, top), Offset(left + len, top), sw, StrokeCap.Round)
-                drawLine(c, Offset(left, top), Offset(left, top + len), sw, StrokeCap.Round)
-                drawLine(c, Offset(right, top), Offset(right - len, top), sw, StrokeCap.Round)
-                drawLine(c, Offset(right, top), Offset(right, top + len), sw, StrokeCap.Round)
-                drawLine(c, Offset(left, bottom), Offset(left + len, bottom), sw, StrokeCap.Round)
-                drawLine(c, Offset(left, bottom), Offset(left, bottom - len), sw, StrokeCap.Round)
-                drawLine(c, Offset(right, bottom), Offset(right - len, bottom), sw, StrokeCap.Round)
-                drawLine(c, Offset(right, bottom), Offset(right, bottom - len), sw, StrokeCap.Round)
-            },
-    )
 }
 
 /** Shown inside the QR tile when a session failed and a retry is needed. */
@@ -620,7 +557,7 @@ private fun QrUnavailable() {
         Spacer(Modifier.height(14.dp))
         Text(
             text = "QR belum tersedia",
-            color = Color(0xFF444444),
+            color = TvCinemaCard,
             fontFamily = AppFontFamily,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
@@ -633,12 +570,13 @@ private fun StatusChip(done: Boolean, hasError: Boolean, label: String) {
     val color = when {
         hasError -> LiveRed
         done -> Success
-        else -> JazeeraOrange
+        else -> TvCinemaCrimson
     }
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(color.copy(alpha = 0.16f))
+            .background(color.copy(alpha = 0.18f))
+            .border(1.dp, color.copy(alpha = 0.42f), CircleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -650,7 +588,7 @@ private fun StatusChip(done: Boolean, hasError: Boolean, label: String) {
         }
         Text(
             text = label,
-            color = color,
+            color = TvFocusWhite,
             fontFamily = AppFontFamily,
             fontSize = 12.sp,
             fontWeight = FontWeight.Black,
@@ -660,7 +598,7 @@ private fun StatusChip(done: Boolean, hasError: Boolean, label: String) {
 }
 
 @Composable
-private fun PulsingDot(color: Color = JazeeraOrange) {
+private fun PulsingDot(color: Color = TvCinemaCrimson) {
     val transition = rememberInfiniteTransition(label = "pulse")
     val alpha = transition.animateFloat(
         initialValue = 0.35f,
@@ -688,12 +626,13 @@ private fun InstructionStep(number: String, text: String) {
         Box(
             modifier = Modifier
                 .size(26.dp)
-                .background(JazeeraOrange.copy(alpha = 0.16f), CircleShape),
+                .background(TvCinemaCrimsonSoft, CircleShape)
+                .border(1.dp, TvCinemaCrimson.copy(alpha = 0.45f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = number,
-                color = JazeeraOrange,
+                color = TvFocusWhite,
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Black,
                 fontSize = 13.sp,
@@ -702,7 +641,7 @@ private fun InstructionStep(number: String, text: String) {
         Spacer(Modifier.width(12.dp))
         Text(
             text = text,
-            color = TextHeadline,
+            color = TvFocusWhite,
             fontFamily = AppFontFamily,
             fontSize = 16.sp,
             lineHeight = 22.sp,
@@ -723,19 +662,19 @@ private fun PairingProgress(progress: Int, done: Boolean) {
             .fillMaxWidth()
             .height(6.dp)
             .clip(CircleShape)
-            .background(Graphite),
+            .background(TvCinemaCardRaised),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(fraction)
                 .height(6.dp)
                 .clip(CircleShape)
-                .background(if (done) Success else JazeeraOrange),
+                .background(if (done) Success else TvCinemaCrimson),
         )
     }
 }
 
-/** Primary TV action pill (same shape/language as the onboarding CTA). */
+/** Primary TV action pill: crisp white fill with obsidian ink text and white focus halo. */
 @Composable
 private fun TvActionPill(
     text: String,
@@ -744,14 +683,19 @@ private fun TvActionPill(
 ) {
     Box(
         modifier = modifier
-            .tvClickable(shape = TvPillShape, focusScale = 1.06f, onClick = onClick)
-            .background(JazeeraOrange, TvPillShape)
+            .tvClickable(
+                shape = TvPillShape,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
+                onClick = onClick,
+            )
+            .background(TvFocusWhite, TvPillShape)
             .padding(horizontal = 34.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = Ink,
+            color = TvCinemaInk,
             fontFamily = AppFontFamily,
             fontWeight = FontWeight.Black,
             fontSize = 17.sp,
@@ -781,7 +725,7 @@ private fun DoneBadge() {
     ) {
         Text(
             text = "✓",
-            color = Ink,
+            color = TvCinemaInk,
             fontWeight = FontWeight.Black,
             fontSize = 48.sp,
         )

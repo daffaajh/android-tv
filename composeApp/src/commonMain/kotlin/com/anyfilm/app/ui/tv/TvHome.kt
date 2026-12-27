@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +46,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -96,8 +98,7 @@ private val HomePadding = 40.dp
 private val RailGap = 20.dp
 private val PosterWidth = 166.dp
 private val PosterHeight = 249.dp
-private val ResumeWidth = 248.dp
-private val HeroHeight = 328.dp
+private val HeroHeight = 336.dp
 private val RailVerticalPadding = 16.dp
 private val GridGap = 18.dp
 
@@ -218,13 +219,22 @@ internal fun TvHomeContent(
     val heroFocusGate = remember { HeroFocusGate() }
     val peekPx = with(LocalDensity.current) { AnchorPeek.roundToPx() }
     // Anchor = LazyColumn item index to pin under the top of the viewport.
-    // 0 means "show the top of the page" (hero). Never read during composition,
-    // so focus moves do not recompose the list; the collector below scrolls.
-    val focusedAnchor = remember { mutableStateOf(0) }
+    // 0 means "show the top of the page" (hero). Pair(index, tick) lets hero
+    // re-snap to offset 0 if focus-bring-into-view nudged the list, without
+    // triggering redundant scrolls during horizontal rail browsing.
+    val focusedAnchor = remember { mutableStateOf(0 to 0) }
+    val requestAnchor: (Int) -> Unit = { target ->
+        val (curTarget, curTick) = focusedAnchor.value
+        if (target != curTarget) {
+            focusedAnchor.value = target to (curTick + 1)
+        } else if (target <= 0 && (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0)) {
+            focusedAnchor.value = 0 to (curTick + 1)
+        }
+    }
     LaunchedEffect(listState, peekPx) {
-        snapshotFlow { focusedAnchor.value }.collectLatest { target ->
+        snapshotFlow { focusedAnchor.value }.collectLatest { (target, _) ->
             if (target <= 0) {
-                listState.animateScrollToItem(0)
+                listState.animateScrollToItem(0, scrollOffset = 0)
             } else {
                 listState.animateScrollToItem(target, scrollOffset = -peekPx)
             }
@@ -261,7 +271,7 @@ internal fun TvHomeContent(
                             meta = heroMeta,
                             focusGate = heroFocusGate,
                             onClick = { onOpen(featured) },
-                            onFocused = { focusedAnchor.value = 0 },
+                            onFocused = { requestAnchor(0) },
                         )
                     }
                     nextIndex += 1
@@ -272,7 +282,7 @@ internal fun TvHomeContent(
                         TvProviderNotice(
                             message = message,
                             onRetry = onReload,
-                            onFocused = { focusedAnchor.value = noticeAnchor },
+                            onFocused = { requestAnchor(noticeAnchor) },
                         )
                     }
                     nextIndex += 1
@@ -290,7 +300,7 @@ internal fun TvHomeContent(
                 TvResumeRail(
                     items = resumeItems,
                     anchorIndex = resumeHeaderAnchor,
-                    onAnchor = { focusedAnchor.value = it },
+                    onAnchor = requestAnchor,
                     onResume = onResume,
                 )
             }
@@ -317,7 +327,7 @@ internal fun TvHomeContent(
                                 count = block.movies.size,
                                 expanded = expanded,
                                 onToggle = { onToggleExpanded(block.key) },
-                                onFocused = { focusedAnchor.value = headerAnchor },
+                                onFocused = { requestAnchor(headerAnchor) },
                             )
                         }
                         nextIndex += 1
@@ -327,14 +337,14 @@ internal fun TvHomeContent(
                                 movies = block.movies,
                                 startIndex = nextIndex,
                                 onOpen = onOpen,
-                                onAnchor = { focusedAnchor.value = it },
+                                onAnchor = requestAnchor,
                             )
                             val closeAnchor = nextIndex
                             item(key = "$prefix:close", contentType = "tv-close") {
                                 Box(Modifier.padding(horizontal = HomePadding).padding(top = 12.dp)) {
                                     HeaderPill(
                                         text = "Tutup",
-                                        onFocused = { focusedAnchor.value = closeAnchor },
+                                        onFocused = { requestAnchor(closeAnchor) },
                                         onClick = { onToggleExpanded(block.key) },
                                     )
                                 }
@@ -345,7 +355,7 @@ internal fun TvHomeContent(
                                 TvPosterRail(
                                     movies = block.movies.take(block.railLimit),
                                     anchorIndex = headerAnchor,
-                                    onAnchor = { focusedAnchor.value = it },
+                                    onAnchor = requestAnchor,
                                     onOpen = onOpen,
                                 )
                             }
@@ -362,7 +372,7 @@ internal fun TvHomeContent(
                                 count = block.movies.size,
                                 expanded = expanded,
                                 onToggle = { onToggleExpanded(block.key) },
-                                onFocused = { focusedAnchor.value = headerAnchor },
+                                onFocused = { requestAnchor(headerAnchor) },
                             )
                         }
                         nextIndex += 1
@@ -372,14 +382,14 @@ internal fun TvHomeContent(
                                 movies = block.movies,
                                 startIndex = nextIndex,
                                 onOpen = onOpen,
-                                onAnchor = { focusedAnchor.value = it },
+                                onAnchor = requestAnchor,
                             )
                             val closeAnchor = nextIndex
                             item(key = "$prefix:close", contentType = "tv-close") {
                                 Box(Modifier.padding(horizontal = HomePadding).padding(top = 12.dp)) {
                                     HeaderPill(
                                         text = "Tutup",
-                                        onFocused = { focusedAnchor.value = closeAnchor },
+                                        onFocused = { requestAnchor(closeAnchor) },
                                         onClick = { onToggleExpanded(block.key) },
                                     )
                                 }
@@ -390,7 +400,7 @@ internal fun TvHomeContent(
                                 TvRankedRail(
                                     movies = block.movies.take(RankedLimit),
                                     anchorIndex = headerAnchor,
-                                    onAnchor = { focusedAnchor.value = it },
+                                    onAnchor = requestAnchor,
                                     onOpen = onOpen,
                                 )
                             }
@@ -418,7 +428,7 @@ internal fun TvHomeContent(
                                     meta = listOfNotNull(movie.year, "AniFam").joinToString(" · "),
                                     thumbUrl = movie.posterUrl,
                                     onClick = { onOpen(movie) },
-                                    onFocused = { focusedAnchor.value = rowAnchor },
+                                    onFocused = { requestAnchor(rowAnchor) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = HomePadding),
@@ -506,7 +516,7 @@ private fun TvHeroBanner(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(HeroHeight)
+            .heightIn(min = HeroHeight)
             .background(TvCinemaInk),
     ) {
         // Low-res poster art upscaled across the billboard reads as a soft,
@@ -514,7 +524,7 @@ private fun TvHeroBanner(
         if (hero.posterUrl.isNotBlank()) {
             NetworkImage(
                 url = hero.posterUrl,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.matchParentSize(),
                 contentDescription = null,
                 maxDimension = 720,
             )
@@ -522,7 +532,7 @@ private fun TvHeroBanner(
         // Left-to-right cinema scrim: deep obsidian behind copy, revealing artwork right.
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
                         0f to TvCinemaInk.copy(alpha = 0.98f),
@@ -536,7 +546,7 @@ private fun TvHeroBanner(
         // Top-down vignette for seamless transition beneath the translucent top bar.
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         0f to TvCinemaInk.copy(alpha = 0.45f),
@@ -550,7 +560,7 @@ private fun TvHeroBanner(
         // Subtle cinema crimson glow anchoring the hero copy.
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .drawBehind {
                     drawRect(
                         brush = Brush.radialGradient(
@@ -565,7 +575,7 @@ private fun TvHeroBanner(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.62f)
-                .padding(start = HomePadding, end = 24.dp, top = 16.dp, bottom = 22.dp),
+                .padding(start = HomePadding, end = 24.dp, top = 28.dp, bottom = 24.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -968,7 +978,7 @@ private fun TvRankedCard(
     }
 }
 
-/** Horizontal "Lanjutkan menonton" rail of 16:9 progress-bar cards. */
+/** Horizontal "Lanjutkan menonton" rail of 2:3 portrait poster cards with progress bars. */
 @Composable
 private fun TvResumeRail(
     items: List<WatchEntry>,
@@ -1003,7 +1013,11 @@ private fun TvResumeRail(
     }
 }
 
-/** Continue-watching card: 248dp wide 16:9 thumb with title/episode overlay + crimson progress bar. */
+/**
+ * Continue-watching card: 166dp wide 2:3 portrait poster matching [TvPosterCard],
+ * with a subtle top-right episode/remaining badge, crisp bottom gradient scrim,
+ * title + subtitle, and a vivid crimson progress bar along the bottom edge.
+ */
 @Composable
 private fun TvResumeCard(
     entry: WatchEntry,
@@ -1011,17 +1025,38 @@ private fun TvResumeCard(
     onFocused: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val progress = entry.progress.coerceIn(0f, 1f)
+    val badgeText = remember(entry.isSeries, entry.se, entry.ep, entry.durationMs, entry.positionMs) {
+        when {
+            entry.isSeries -> "S${entry.se} E${entry.ep}"
+            entry.durationMs > entry.positionMs -> {
+                val minsLeft = ((entry.durationMs - entry.positionMs) / 60_000L).coerceAtLeast(1L)
+                "${minsLeft}m lagi"
+            }
+            else -> "FILM"
+        }
+    }
+    val subText = remember(entry.isSeries, entry.se, entry.ep, entry.positionLabel) {
+        if (entry.isSeries) {
+            "S${entry.se} E${entry.ep} · ${entry.positionLabel}"
+        } else {
+            "Film · ${entry.positionLabel}"
+        }
+    }
     Box(
         modifier = modifier
-            .width(ResumeWidth)
-            .aspectRatio(16f / 9f)
-            .onFocusChanged { if (it.isFocused) onFocused() }
+            .width(PosterWidth)
+            .aspectRatio(2f / 3f)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
             .tvClickable(
                 shape = PosterShape,
                 focusScale = 1.07f,
                 glowColor = TvFocusWhite,
-                onClickLabel = "${entry.title}, ${entry.episodeLabel} ${entry.positionLabel}",
+                onClickLabel = "${entry.title}, $subText",
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -1035,10 +1070,30 @@ private fun TvResumeCard(
                 url = entry.posterUrl,
                 modifier = Modifier.fillMaxSize(),
                 contentDescription = entry.title,
-                maxDimension = 720,
+                contentScale = ContentScale.Crop,
             )
         } else {
-            PlayMark(Modifier.size(30.dp), tint = Slate)
+            PlayMark(Modifier.size(34.dp), tint = Slate)
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .background(TvCinemaInk.copy(alpha = 0.78f), RoundedCornerShape(6.dp))
+                .border(1.dp, TvCinemaStroke, RoundedCornerShape(6.dp))
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = badgeText,
+                style = EditorialType.caption.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp,
+                ),
+                color = TvFocusWhite,
+                maxLines = 1,
+            )
         }
         Column(
             modifier = Modifier
@@ -1047,38 +1102,45 @@ private fun TvResumeCard(
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        0.4f to TvCinemaInk.copy(alpha = 0.76f),
+                        0.38f to TvCinemaInk.copy(alpha = 0.76f),
                         1f to TvCinemaInk.copy(alpha = 0.96f),
                     ),
-                )
-                .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
+                ),
         ) {
-            Text(
-                text = entry.title.ifBlank { "Lanjutkan menonton" },
-                style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold),
-                color = TvFocusWhite,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "${entry.episodeLabel} · ${entry.positionLabel}",
-                style = EditorialType.caption.copy(fontSize = 12.sp, lineHeight = 15.sp),
-                color = TvCinemaMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(7.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, top = 22.dp, bottom = 8.dp),
+            ) {
+                Text(
+                    text = entry.title.ifBlank { "Lanjutkan menonton" },
+                    style = EditorialType.bodySm.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    color = TvFocusWhite,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subText,
+                    style = EditorialType.caption.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                    color = TvCinemaMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(TvFocusWhite.copy(alpha = 0.24f)),
+                    .background(TvFocusWhite.copy(alpha = 0.22f)),
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress)
+                        .fillMaxWidth(if (progress > 0f) progress.coerceAtLeast(0.04f) else 0f)
                         .height(4.dp)
                         .background(TvCinemaCrimson),
                 )

@@ -1,14 +1,17 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import com.anyfilm.app.ui.tv.tvClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,13 +38,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.AppStorage
 import com.anyfilm.app.data.ArchiveApi
 import com.anyfilm.app.data.Movie
@@ -49,21 +56,22 @@ import com.anyfilm.app.data.TrendingTopics
 import com.anyfilm.app.data.provider.SharedAniFamClient
 import com.anyfilm.app.data.provider.SharedMovieBoxClient
 import com.anyfilm.app.data.provider.parseMovieBoxPage
-import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.EditorialType
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
-import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.Spacing
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextPrimary
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaGlassLight
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.ChoicePill
 import com.anyfilm.app.ui.components.ErrorBlock
 import com.anyfilm.app.ui.components.LoadingBlock
-import com.anyfilm.app.ui.components.MiniPill
 import com.anyfilm.app.ui.components.NetworkImage
-import com.anyfilm.app.ui.components.SectionEyebrow
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -202,7 +210,7 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
     // Debounced suggestions while the query is still short (1-2 chars). Keyed
     // on the query so a new keystroke cancels the previous job.
@@ -323,77 +331,92 @@ fun SearchScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(CanvasDark),
+            .background(TvCinemaSurface),
     ) {
+        // Obsidian top bar with back & rounded search input
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .tvClickable(focusScale = 1.03f, onClick = onBack)
+                .background(TvCinemaInk)
                 .padding(horizontal = Spacing.lg, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("‹ Back", style = EditorialType.bodySm, color = TextSecondary)
-        }
-        HorizontalDivider(color = HairlineDark)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.lg, bottom = Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                textStyle = EditorialType.headlineMd.copy(color = TextHeadline),
-                cursorBrush = SolidColor(JazeeraOrange),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            Text(
+                text = "‹",
+                style = EditorialType.headlineMd.copy(fontWeight = FontWeight.Bold),
+                color = TvFocusWhite,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .tvClickable(focusScale = 1.08f, onClick = onBack)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.width(Spacing.sm))
+            val searchShape = RoundedCornerShape(12.dp)
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .focusRequester(focusRequester),
-                decorationBox = { innerTextField ->
-                    Column {
-                        if (query.isEmpty()) {
-                            Text("Search films…", style = EditorialType.headlineMd, color = TextSecondary)
+                    .height(44.dp)
+                    .clip(searchShape)
+                    .background(TvCinemaCard)
+                    .border(1.dp, TvCinemaStrokeMed, searchShape)
+                    .padding(horizontal = Spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    textStyle = EditorialType.body.copy(color = TvFocusWhite),
+                    cursorBrush = SolidColor(TvCinemaCrimson),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester),
+                    decorationBox = { innerTextField ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text("Cari film, serial, anime…", style = EditorialType.bodySm, color = TvCinemaMuted)
+                            }
+                            innerTextField()
                         }
-                        innerTextField()
-                        Spacer(Modifier.height(Spacing.md))
-                        HorizontalDivider(color = HairlineDark)
+                    },
+                )
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .tvClickable(focusScale = 1.15f) { query = "" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✕", style = EditorialType.caption.copy(fontWeight = FontWeight.Bold), color = TvCinemaMuted)
                     }
-                },
-            )
-            if (query.isNotEmpty()) {
-                Box(
-                    modifier = Modifier.size(44.dp).tvClickable(focusScale = 1.15f) { query = "" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("✕", style = EditorialType.bodySm, color = TextSecondary)
                 }
             }
         }
+        HorizontalDivider(color = TvCinemaStroke)
 
         if (loading) {
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = JazeeraOrange,
-                trackColor = Graphite,
+                modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                color = TvCinemaCrimson,
+                trackColor = TvCinemaCard,
             )
         }
 
         if (suggestions.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().background(TvCinemaCard)) {
                 Text(
                     text = "Saran pencarian",
-                    style = EditorialType.caption,
-                    color = TextSecondary,
+                    style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                    color = TvCinemaMuted,
                     modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
                 )
                 suggestions.forEach { item ->
                     SearchSuggestionRow(item) { query = item.title }
                 }
-                HorizontalDivider(color = HairlineDark)
+                HorizontalDivider(color = TvCinemaStroke)
             }
         }
 
@@ -410,30 +433,34 @@ fun SearchScreen(
                             onPick = { query = it },
                             onRemove = { history = SearchHistoryStore.remove(it, history) },
                         )
-                        Spacer(Modifier.height(Spacing.md))
+                        Spacer(Modifier.height(Spacing.xl))
                     }
-                    SectionEyebrow("Trending")
+                    SearchSectionHeading("Trending")
                     Spacer(Modifier.height(Spacing.md))
-                    TrendingTopics.chunked(3).forEach { row ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
-                            modifier = Modifier.padding(vertical = Spacing.xs),
-                        ) {
-                            row.forEach { topic ->
-                                Text(
-                                    text = topic,
-                                    style = EditorialType.bodySm,
-                                    color = TextPrimary,
-                                    modifier = Modifier.tvClickable(focusScale = 1.08f) { query = topic },
-                                )
-                            }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    ) {
+                        TrendingTopics.forEach { topic ->
+                            val chipShape = RoundedCornerShape(percent = 50)
+                            Text(
+                                text = topic,
+                                style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = TvFocusWhite,
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(TvCinemaCard)
+                                    .border(1.dp, TvCinemaStroke, chipShape)
+                                    .tvClickable(shape = chipShape, focusScale = 1.06f) { query = topic }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
                         }
                     }
-                    Spacer(Modifier.height(Spacing.md))
+                    Spacer(Modifier.height(Spacing.lg))
                     Text(
                         text = "Ketik minimal 2 huruf untuk mencari di MovieBox, AniFam & Internet Archive.",
                         style = EditorialType.caption,
-                        color = TextSecondary,
+                        color = TvCinemaMuted,
                     )
                 }
             }
@@ -476,7 +503,7 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Urutkan", style = EditorialType.caption, color = TextSecondary)
+                    Text("Urutkan", style = EditorialType.caption, color = TvCinemaMuted)
                     SearchSort.entries.forEach { option ->
                         ChoicePill(option.label, selected = sort == option) { sort = option }
                     }
@@ -490,7 +517,7 @@ fun SearchScreen(
                     Text(
                         text = "${filteredResults.size} hasil · MovieBox $movieBoxCount · AniFam $aniFamCount · Archive $archiveCount",
                         style = EditorialType.caption,
-                        color = TextSecondary,
+                        color = TvCinemaMuted,
                     )
                 }
                 val visibleResults = applySearchSort(filteredResults, sort)
@@ -499,14 +526,17 @@ fun SearchScreen(
                         Text(
                             text = "Tidak ada hasil${providerFilter?.let { " dari ${it.name}" } ?: ""}.",
                             style = EditorialType.bodySm,
-                            color = TextSecondary,
+                            color = TvCinemaMuted,
                         )
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f)) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    ) {
                         items(visibleResults, key = { "${it.provider}:${it.id}" }) { item ->
                             SearchResultRow(item) { onOpen(item) }
-                            HorizontalDivider(color = HairlineDark)
                         }
                         if ((providerFilter == null || providerFilter == Provider.MovieBox) &&
                             (hasMoreMovieBox || loadingMore || loadMoreError != null)
@@ -527,30 +557,47 @@ fun SearchScreen(
 }
 
 @Composable
+private fun SearchSectionHeading(title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(TvCinemaCrimson),
+        )
+        Spacer(Modifier.width(Spacing.sm))
+        Text(
+            text = title,
+            style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Bold),
+            color = TvFocusWhite,
+        )
+    }
+}
+
+@Composable
 private fun NoResults(query: String, onSuggestion: (String) -> Unit) {
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Spacing.lg, vertical = Spacing.xl),
     ) {
-        SectionEyebrow("Tidak ditemukan")
+        SearchSectionHeading("Tidak ditemukan")
         Spacer(Modifier.height(Spacing.md))
         Text(
             text = "\"$query\" tidak ada di MovieBox, AniFam, atau Internet Archive.",
             style = EditorialType.headlineSm,
-            color = TextHeadline,
+            color = TvFocusWhite,
         )
         Spacer(Modifier.height(Spacing.sm))
-        Text("Coba ejaan lain atau salah satu judul trending:", style = EditorialType.bodySm, color = TextSecondary)
+        Text("Coba ejaan lain atau salah satu judul trending:", style = EditorialType.bodySm, color = TvCinemaMuted)
         Spacer(Modifier.height(Spacing.md))
-        TrendingTopics.take(6).chunked(3).forEach { row ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                modifier = Modifier.padding(vertical = Spacing.xs),
-            ) {
-                row.forEach { topic ->
-                    ChoicePill(topic, selected = false) { onSuggestion(topic) }
-                }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            TrendingTopics.take(6).forEach { topic ->
+                ChoicePill(topic, selected = false) { onSuggestion(topic) }
             }
         }
     }
@@ -563,29 +610,41 @@ private fun SearchHistorySection(
     onRemove: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        SectionEyebrow("Pencarian terakhir")
+        SearchSectionHeading("Pencarian terakhir")
         Spacer(Modifier.height(Spacing.sm))
-        history.forEach { term ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tvClickable(focusScale = 1.01f) { onPick(term) }
-                    .padding(start = Spacing.lg, end = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = term,
-                    style = EditorialType.bodySm,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    modifier = Modifier.size(36.dp).tvClickable(focusScale = 1.15f) { onRemove(term) },
-                    contentAlignment = Alignment.Center,
+        val containerShape = RoundedCornerShape(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(containerShape)
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, containerShape),
+        ) {
+            history.forEachIndexed { index, term ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvClickable(focusScale = 1.01f) { onPick(term) }
+                        .padding(start = Spacing.md, end = Spacing.xs, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("✕", style = EditorialType.caption, color = TextSecondary)
+                    Text(
+                        text = term,
+                        style = EditorialType.bodySm,
+                        color = TvFocusWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier.size(36.dp).tvClickable(focusScale = 1.15f) { onRemove(term) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✕", style = EditorialType.caption, color = TvCinemaMuted)
+                    }
+                }
+                if (index < history.lastIndex) {
+                    HorizontalDivider(color = TvCinemaStroke)
                 }
             }
         }
@@ -607,12 +666,12 @@ private fun LoadMoreMovieBoxRow(
     ) {
         if (loading) {
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = JazeeraOrange,
-                trackColor = Graphite,
+                modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                color = TvCinemaCrimson,
+                trackColor = TvCinemaCard,
             )
             Spacer(Modifier.height(Spacing.sm))
-            Text("Memuat lebih banyak…", style = EditorialType.caption, color = TextSecondary)
+            Text("Memuat lebih banyak…", style = EditorialType.caption, color = TvCinemaMuted)
         } else {
             ChoicePill("Muat lebih banyak", selected = false, onClick = onClick)
         }
@@ -621,7 +680,7 @@ private fun LoadMoreMovieBoxRow(
             Text(
                 text = friendlyErrorMessage(error),
                 style = EditorialType.caption,
-                color = TextSecondary,
+                color = TvCinemaMuted,
             )
         }
     }
@@ -638,57 +697,91 @@ private fun SearchSuggestionRow(item: Movie, onClick: () -> Unit) {
     ) {
         NetworkImage(
             url = item.posterUrl,
-            modifier = Modifier.width(32.dp).height(48.dp),
+            modifier = Modifier
+                .width(32.dp)
+                .height(48.dp)
+                .clip(RoundedCornerShape(6.dp)),
             contentDescription = item.title,
         )
         Spacer(Modifier.width(Spacing.md))
         Text(
             text = item.title,
             style = EditorialType.bodySm,
-            color = TextPrimary,
+            color = TvFocusWhite,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(Spacing.sm))
-        MiniPill(item.provider.name)
+        SearchProviderBadge(item.provider.name)
     }
 }
 
 @Composable
 private fun SearchResultRow(item: Movie, onClick: () -> Unit) {
+    val cardShape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tvClickable(focusScale = 1.01f, onClick = onClick)
-            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, cardShape)
+            .tvClickable(shape = cardShape, focusScale = 1.01f, onClick = onClick)
+            .padding(Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NetworkImage(
-            url = item.posterUrl,
-            modifier = Modifier.width(56.dp).height(80.dp),
-            contentDescription = item.title,
-        )
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(TvCinemaCardRaised),
+        ) {
+            NetworkImage(
+                url = item.posterUrl,
+                modifier = Modifier.fillMaxSize(),
+                contentDescription = item.title,
+            )
+        }
         Spacer(Modifier.width(Spacing.md))
         Column(Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                style = EditorialType.headlineSm,
-                color = TextHeadline,
+                style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                color = TvFocusWhite,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(Spacing.xxs))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = item.year ?: "—",
-                    style = EditorialType.caption,
-                    color = TextSecondary,
-                )
-                Spacer(Modifier.width(Spacing.sm))
-                MiniPill(item.provider.name)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                SearchProviderBadge(item.provider.name)
+                item.year?.takeIf { it.isNotBlank() }?.let { year ->
+                    Text(
+                        text = year,
+                        style = EditorialType.caption,
+                        color = TvCinemaMuted,
+                    )
+                }
             }
         }
-        Text("›", style = EditorialType.headlineSm, color = TextSecondary)
+        Spacer(Modifier.width(Spacing.sm))
+        Text("›", style = EditorialType.headlineSm, color = TvCinemaMuted)
     }
+}
+
+@Composable
+private fun SearchProviderBadge(label: String) {
+    Text(
+        text = label,
+        style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
+        color = TvFocusWhite,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(TvCinemaGlassLight)
+            .border(1.dp, TvCinemaStroke, RoundedCornerShape(5.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
