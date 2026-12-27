@@ -29,8 +29,14 @@ import kotlinx.coroutines.withContext
  */
 expect fun decodeImage(bytes: ByteArray, maxDimension: Int): ImageBitmap?
 
+/** Platform memory budget in bytes for the in-memory decoded bitmap LRU cache. */
+internal expect fun imageCacheBudgetBytes(): Long
+
+/** Actual allocation size in bytes for a decoded bitmap (2 B/px for RGB_565, 4 B/px for ARGB_8888). */
+internal expect fun ImageBitmap.estimatedAllocationBytes(): Long
+
 /** Longest side kept for regular artwork (backdrops, episode thumbnails, avatars). */
-internal const val MAX_IMAGE_DIMENSION = 1280
+internal const val MAX_IMAGE_DIMENSION = 1080
 
 /** Posters are only ever shown in small cards, so they need far less detail. */
 internal const val POSTER_MAX_IMAGE_DIMENSION = 720
@@ -44,13 +50,9 @@ internal fun imageDimensionCap(width: Int, height: Int, requested: Int): Int {
     return if (height > width) minOf(cap, POSTER_MAX_IMAGE_DIMENSION) else cap
 }
 
-// Decoded pixels are RGBA (N32 premul), 4 bytes each: this is what actually
-// bounds how many bitmaps we can keep around.
-private const val BYTES_PER_PIXEL = 4
-
-// Byte budget instead of entry count: one 1280px bitmap can be several MB, so
-// a fixed number of entries says nothing about memory usage.
-private const val IMAGE_CACHE_BUDGET_BYTES = 48L * 1024 * 1024
+// Byte budget instead of entry count: scaled dynamically to ~1/10th of heap,
+// capped at 24 MB on Android TV / low-RAM STBs and 48 MB on phones.
+private val imageCacheBudget: Long by lazy { imageCacheBudgetBytes() }
 
 // Decoding several large images at once spikes peak memory on device.
 private const val MAX_PARALLEL_DECODES = 2
@@ -64,9 +66,6 @@ private var imageCacheBytes = 0L
 
 private val decodeGate = Semaphore(MAX_PARALLEL_DECODES)
 
-private fun ImageBitmap.estimatedBytes(): Long =
-    width.toLong().coerceAtLeast(0) * height.toLong().coerceAtLeast(0) * BYTES_PER_PIXEL
-
 private fun cacheGet(url: String): ImageBitmap? {
     val cached = imageCache.remove(url) ?: return null
     imageCache[url] = cached // Re-insert as the most recently used entry.
@@ -74,13 +73,13 @@ private fun cacheGet(url: String): ImageBitmap? {
 }
 
 private fun cachePut(url: String, bitmap: ImageBitmap) {
-    imageCache.remove(url)?.let { imageCacheBytes -= it.estimatedBytes() }
+    imageCache.remove(url)?.let { imageCacheBytes -= it.estimatedAllocationBytes() }
     imageCache[url] = bitmap
-    imageCacheBytes += bitmap.estimatedBytes()
-    while (imageCacheBytes > IMAGE_CACHE_BUDGET_BYTES) {
+    imageCacheBytes += bitmap.estimatedAllocationBytes()
+    while (imageCacheBytes > imageCacheBudget) {
         val eldestKey = imageCache.keys.firstOrNull() ?: break
         val evicted = imageCache.remove(eldestKey) ?: break
-        imageCacheBytes -= evicted.estimatedBytes()
+        imageCacheBytes -= evicted.estimatedAllocationBytes()
     }
 }
 

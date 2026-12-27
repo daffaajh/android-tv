@@ -117,7 +117,7 @@ actual fun VideoPlayer(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 12.dp)
+                    .padding(bottom = subtitleStyle.bottomPaddingDp.coerceIn(4, 140).dp)
                     .background(Color.Black.copy(alpha = subtitleStyle.backgroundAlpha.coerceIn(0f, 1f)))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             )

@@ -1,7 +1,6 @@
 package com.anyfilm.app.ui.tv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,9 +10,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,10 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.theme.AppFontFamily
-import com.anyfilm.app.theme.Error
 import com.anyfilm.app.theme.JazeeraOrange
-import com.anyfilm.app.theme.Success
-import com.anyfilm.app.theme.TvCinemaCard
 import com.anyfilm.app.theme.TvCinemaCrimson
 import com.anyfilm.app.theme.TvCinemaGlass
 import com.anyfilm.app.theme.TvCinemaInk
@@ -73,9 +67,7 @@ private val BadgeShape = RoundedCornerShape(percent = 50)
 fun TvTopBar(
     activeIndex: Int,
     onSelect: (Int) -> Unit,
-    online: Boolean,
     activeDownloads: Int,
-    onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
     focusKey: Any? = activeIndex,
 ) {
@@ -157,60 +149,6 @@ fun TvTopBar(
             }
 
             Spacer(Modifier.weight(1f))
-
-            // Connection status: subtle frosted pill, reconnect CTA when offline.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(TvCinemaCard.copy(alpha = 0.85f), TvPillShape)
-                        .border(1.dp, TvCinemaStroke, TvPillShape)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(if (online) Success else Error, CircleShape),
-                    )
-                    Text(
-                        text = if (online) "Online" else "Offline",
-                        color = if (online) TvCinemaMuted else TvFocusWhite,
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                    )
-                }
-                if (!online) {
-                    Box(
-                        modifier = Modifier
-                            .tvClickable(
-                                shape = TvPillShape,
-                                focusScale = 1.07f,
-                                glowColor = TvFocusWhite,
-                                onClickLabel = "Sambung ulang",
-                                role = Role.Button,
-                                onClick = onReconnect,
-                            )
-                            .background(TvFocusWhite, TvPillShape)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Sambung ulang",
-                            color = TvCinemaInk,
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(TvCinemaStroke))
     }

@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,22 +77,8 @@ import com.anyfilm.app.PlayerPrefs
 import com.anyfilm.app.VideoPlayer
 import com.anyfilm.app.data.DubOption
 import com.anyfilm.app.data.PlaybackRequest
-import com.anyfilm.app.data.backend.BackendClient
-import com.anyfilm.app.data.backend.PairingInitiateResponse
-import com.anyfilm.app.data.backend.PairingStatus
-import androidx.compose.material.icons.filled.Cast
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import com.anyfilm.app.data.Provider
 import com.anyfilm.app.data.RealtimeEvent
 import com.anyfilm.app.data.RealtimeHub
@@ -111,6 +98,7 @@ import com.anyfilm.app.data.provider.MovieBoxDetailExtras
 import com.anyfilm.app.data.provider.MovieBoxWebClient
 import com.anyfilm.app.data.provider.SharedAniFamClient
 import com.anyfilm.app.data.provider.MovieBoxDub
+import com.anyfilm.app.data.provider.MovieBoxSeason
 import com.anyfilm.app.data.provider.MovieBoxSubtitle
 import com.anyfilm.app.data.provider.PlayStream
 import com.anyfilm.app.data.provider.SharedMovieBoxClient
@@ -148,9 +136,7 @@ import com.anyfilm.app.toggle
 import com.anyfilm.app.ui.components.ChoicePill
 import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.ErrorBlock
-import com.anyfilm.app.ui.components.PairingDialog
 import com.anyfilm.app.ui.components.SectionEyebrow
-import com.anyfilm.app.data.backend.deviceSupportsTv
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.tv.TvRequestInitialFocus
 import com.anyfilm.app.ui.tv.isTvUi
@@ -205,18 +191,12 @@ fun PlayerScreen(
                 request.ep > 1,
         )
     }
+    var seasons by remember(request) { mutableStateOf<List<MovieBoxSeason>>(emptyList()) }
     var episodeNumbers by remember(request) { mutableStateOf(request.episodeNumbers) }
     var seasonResolutions by remember(request) { mutableStateOf<List<Int>>(emptyList()) }
     var autoNext by remember(request) { mutableStateOf(true) }
     var autoAdvanceArmed by remember(request) { mutableStateOf(true) }
-
-    // --- Pairing TV State ---
-    val isTvDevice = remember { deviceSupportsTv() }
-    var pairingDialogOpen by remember(request) { mutableStateOf(false) }
-    var pairingStatus by remember(request) { mutableStateOf<String?>(null) }
-    var pairingProgress by remember(request) { mutableStateOf(0) }
-    var isPairing by remember(request) { mutableStateOf(false) }
-    var pairedDeviceName by remember(request) { mutableStateOf<String?>(null) }
+    var dismissedNextCardEp by remember(request) { mutableStateOf<Int?>(null) }
     var pendingSeekMs by remember(request) {
         mutableStateOf(
             WatchHistory.resumeFor(historyId, currentSe, currentEp)?.positionMs
@@ -249,6 +229,7 @@ fun PlayerScreen(
     val settingsButtonFocus = remember { FocusRequester() }
     val errorRetryFocus = remember { FocusRequester() }
     val conflictTakeoverFocus = remember { FocusRequester() }
+    val nextCardPlayFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     // TV remote state: whether any HUD control owns focus, a key-activity tick
     // that resets the HUD auto-hide timer, and where focus returns after settings.
@@ -594,21 +575,30 @@ fun PlayerScreen(
         }
     }
 
-    // "Lanjutkan menonton" / handoff / downloads may not carry episodeNumbers.
-    // Resolve them from the provider so the episode list always shows for series.
-    LaunchedEffect(isSeriesResolved, activeSubjectId, currentSe, episodeNumbers) {
-        if (!isSeriesResolved || episodeNumbers.isNotEmpty()) return@LaunchedEffect
-        val sid = activeSubjectId ?: return@LaunchedEffect
+    // Always resolve seasons & episodes for series so the Season + Episode picker
+    // works on both Mobile and TV, even when only S1 episodes were passed in.
+    LaunchedEffect(activeSubjectId, isSeriesResolved, activeProvider, reload) {
+        if (activeProvider != Provider.MovieBox) return@LaunchedEffect
+        if (!isSeriesResolved && !request.isSeries && episodeNumbers.isEmpty()) return@LaunchedEffect
+        val sid = activeSubjectId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         try {
             val parsed = parseSeasons(SharedMovieBoxClient.seasonInfo(sid))
-            val season = parsed.firstOrNull { it.se == currentSe } ?: parsed.firstOrNull()
-            val maxEp = season?.maxEp ?: 0
-            if (maxEp > 0) episodeNumbers = (1..maxEp).toList()
-            if (!season?.resolutions.isNullOrEmpty()) seasonResolutions = season.resolutions
+            if (parsed.isNotEmpty()) {
+                seasons = parsed
+                isSeriesResolved = true
+                val season = parsed.firstOrNull { it.se == currentSe } ?: parsed.firstOrNull()
+                if (season != null) {
+                    if (season.se != currentSe && episodeNumbers.isEmpty()) currentSe = season.se
+                    if (episodeNumbers.isEmpty() && season.maxEp > 0) {
+                        episodeNumbers = (1..season.maxEp).toList()
+                    }
+                    if (season.resolutions.isNotEmpty()) seasonResolutions = season.resolutions
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Leave list empty if the provider cannot resolve seasons.
+            // Leave existing list if the provider cannot resolve seasons.
         }
     }
 
@@ -701,6 +691,22 @@ fun PlayerScreen(
         )
     }
 
+    fun selectSeason(targetSe: Int) {
+        if (targetSe == currentSe) return
+        val season = seasons.firstOrNull { it.se == targetSe } ?: return
+        autoNext = false
+        autoAdvanceArmed = false
+        dismissedNextCardEp = null
+        currentSe = targetSe
+        currentEp = 1
+        episodeNumbers = if (season.maxEp > 0) (1..season.maxEp).toList() else emptyList()
+        seasonResolutions = season.resolutions
+        pendingSeekMs = WatchHistory.resumeFor(historyId, targetSe, 1)?.positionMs ?: 0L
+        selectedSubtitle = null
+        cues = emptyList()
+        loadError = null
+    }
+
     fun goToEpisode(target: Int) {
         if (target == currentEp) return
         val aniFamEpisodeId = if (request.provider == Provider.AniFam) {
@@ -710,7 +716,12 @@ fun PlayerScreen(
         }
         autoNext = false
         autoAdvanceArmed = false
+        dismissedNextCardEp = null
         currentEp = target
+        pendingSeekMs = 0L
+        selectedSubtitle = null
+        cues = emptyList()
+        loadError = null
         if (request.provider == Provider.AniFam && aniFamEpisodeId != null) {
             scope.launch {
                 try {
@@ -829,8 +840,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(currentEp) {
+    LaunchedEffect(currentSe, currentEp) {
         autoNext = true
+        autoAdvanceArmed = true
         triedStreamUrls = emptySet()
     }
 
@@ -843,7 +855,7 @@ fun PlayerScreen(
                     autoAdvanceArmed = true
                     return@collect
                 }
-                if (!autoNext || !autoAdvanceArmed) return@collect
+                if (!autoNext || !autoAdvanceArmed || dismissedNextCardEp == currentEp) return@collect
                 if (position >= duration - 2_000) {
                     val next = episodeNumbers.filter { it > currentEp }.minOrNull() ?: return@collect
                     autoAdvanceArmed = false
@@ -1123,11 +1135,28 @@ fun PlayerScreen(
         }
     }
 
-    // TV Back: closes settings first, then the HUD, and only then leaves the
-    // player. System/remote Back is routed here; phone keeps the shell handler.
+    val nextCardDurationMs = controller.state.durationMs
+    val nextCardRemainingMs = nextCardDurationMs - controller.state.positionMs
+    val showNextEpisodeCard = isSeriesResolved &&
+        nextEpisode != null &&
+        nextCardDurationMs > 30_000L &&
+        nextCardRemainingMs in 1L..10_000L &&
+        dismissedNextCardEp != currentEp &&
+        !playbackSettingsOpen &&
+        !tvOverlayVisible &&
+        !mobileConflictVisible &&
+        !mobileErrorVisible
+
+    // TV Back: closes settings first, then next-episode card, then the HUD,
+    // and only then leaves the player. System/remote Back is routed here; phone
+    // keeps the shell handler.
     fun handleTvBack() {
         when {
             playbackSettingsOpen -> playbackSettingsOpen = false
+            showNextEpisodeCard -> {
+                dismissedNextCardEp = currentEp
+                autoNext = false
+            }
             controller.state.controlsVisible && !tvOverlayVisible -> controller.state.controlsVisible = false
             else -> leavePlayer()
         }
@@ -1135,8 +1164,9 @@ fun PlayerScreen(
     PlatformBackHandler(enabled = tvUi) { handleTvBack() }
 
     // TV remote key routing. D-pad drives real Compose focus:
-    //  - settings sheet / full-card overlays: keys pass straight through to the
-    //    focus graph (Compose focus traversal + focused tvClickable click);
+    //  - settings sheet / full-card overlays / next-episode card (when HUD is hidden):
+    //    keys pass straight through to the focus graph (Compose focus traversal +
+    //    focused tvClickable click);
     //  - HUD hidden: any D-pad/Center press just brings the HUD back (consumed);
     //  - HUD visible: directions call focusManager.moveFocus. Only when no HUD
     //    control exists Left/Right does it fall back to ∓10s seek; Center/Enter
@@ -1157,7 +1187,9 @@ fun PlayerScreen(
         }
         val center = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
         if (direction == null && !center) return false
-        if (playbackSettingsOpen || tvOverlayVisible) return false
+        if (playbackSettingsOpen || tvOverlayVisible || (showNextEpisodeCard && !controller.state.controlsVisible)) {
+            return false
+        }
 
         if (!controller.state.controlsVisible) {
             hudActivityTick++
@@ -1424,9 +1456,37 @@ fun PlayerScreen(
                 if (inIntro && introEnd != null) {
                     item { DarkPill("Lewati intro") { controller.seekTo(introEnd * 1000L) } }
                 }
-                if (episodeNumbers.isNotEmpty()) {
+                if (isSeriesResolved || seasons.isNotEmpty() || episodeNumbers.isNotEmpty()) {
                     item {
                         ChoicePill("Episode", selected = showEpisodes) { showEpisodes = !showEpisodes }
+                    }
+                }
+            }
+
+            if (showEpisodes && (seasons.isNotEmpty() || episodeNumbers.isNotEmpty())) {
+                if (seasons.isNotEmpty()) {
+                    Spacer(Modifier.height(Spacing.md))
+                    SectionEyebrow("Season")
+                    Spacer(Modifier.height(Spacing.xs))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        items(seasons, key = { it.se }) { season ->
+                            ChoicePill("Season ${season.se}", selected = season.se == currentSe) {
+                                selectSeason(season.se)
+                            }
+                        }
+                    }
+                }
+                if (episodeNumbers.isNotEmpty()) {
+                    Spacer(Modifier.height(Spacing.md))
+                    SectionEyebrow(if (seasons.size > 1) "Daftar episode · Season $currentSe" else "Daftar episode")
+                    Spacer(Modifier.height(Spacing.xs))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        items(episodeNumbers, key = { it }) { number ->
+                            ChoicePill("Ep $number", selected = number == currentEp) {
+                                goToEpisode(number)
+                                playbackSettingsOpen = false
+                            }
+                        }
                     }
                 }
             }
@@ -1637,10 +1697,39 @@ fun PlayerScreen(
             Spacer(Modifier.height(Spacing.xs))
             Text(
                 text = "${subtitleStyle.fontSize}pt · ${(subtitleStyle.backgroundAlpha * 100).toInt()}% background · " +
-                    "offset ${subtitleOffsetMs / 1000.0}s",
+                    "posisi ${subtitleStyle.bottomPaddingDp} dp · offset ${subtitleOffsetMs / 1000.0}s",
                 style = EditorialType.caption,
                 color = TextSecondary,
             )
+            Spacer(Modifier.height(Spacing.sm))
+            Text("Posisi Subtitle", style = EditorialType.labelBlack, color = TextSecondary)
+            Spacer(Modifier.height(Spacing.xs))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChoicePill("↓ Turun", selected = false) {
+                    subtitleStyle = subtitleStyle.copy(
+                        bottomPaddingDp = (subtitleStyle.bottomPaddingDp - 8).coerceIn(4, 140),
+                    )
+                    SubtitleStyleStore.save(subtitleStyle)
+                }
+                Text(
+                    text = "${subtitleStyle.bottomPaddingDp} dp",
+                    style = EditorialType.bodySm,
+                    color = TextHeadline,
+                )
+                ChoicePill("↑ Naik", selected = false) {
+                    subtitleStyle = subtitleStyle.copy(
+                        bottomPaddingDp = (subtitleStyle.bottomPaddingDp + 8).coerceIn(4, 140),
+                    )
+                    SubtitleStyleStore.save(subtitleStyle)
+                }
+                ChoicePill("Reset", selected = false) {
+                    subtitleStyle = subtitleStyle.copy(bottomPaddingDp = 16)
+                    SubtitleStyleStore.save(subtitleStyle)
+                }
+            }
             Spacer(Modifier.height(Spacing.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 DarkPill("−0.5s") { subtitleOffsetMs -= 500 }
@@ -1699,21 +1788,6 @@ fun PlayerScreen(
                                     imageVector = Icons.Filled.Cast,
                                     contentDescription = "Pindah perangkat",
                                     tint = Color.White,
-                                )
-                            }
-                            PlayerOverlayButton(
-                                onClick = {
-                                    pairingStatus = null
-                                    pairingProgress = 0
-                                    pairedDeviceName = null
-                                    isPairing = true
-                                    pairingDialogOpen = true
-                                },
-                            ) {
-                                Text(
-                                    text = "QR",
-                                    style = EditorialType.caption,
-                                    color = Color.White,
                                 )
                             }
                         }
@@ -1810,6 +1884,86 @@ fun PlayerScreen(
                                     tint = Color.White,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Netflix-style "Episode Berikutnya" floating card in the last 10 seconds.
+            if (showNextEpisodeCard && nextEpisode != null) {
+                val remainingSec = ((nextCardRemainingMs + 999L) / 1000L).coerceIn(1L, 10L)
+                val episodeHeading = if (currentSe > 0) "S${currentSe} E${nextEpisode}" else "Episode $nextEpisode"
+                if (tvUi) {
+                    TvRequestInitialFocus(nextCardPlayFocus, "next_${currentSe}_${nextEpisode}")
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = if (tvUi) Spacing.xl else Spacing.md,
+                            bottom = if (controller.state.controlsVisible) 60.dp else if (tvUi) Spacing.xl else Spacing.md,
+                        )
+                        .widthIn(min = 210.dp, max = if (tvUi) 320.dp else 260.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xE8111318))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    Text(
+                        text = "EPISODE BERIKUTNYA",
+                        style = EditorialType.labelBlack,
+                        color = JazeeraOrange,
+                    )
+                    Text(
+                        text = episodeHeading,
+                        style = EditorialType.headlineSm,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Otomatis dalam ${remainingSec} dtk",
+                        style = EditorialType.caption,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(Spacing.xxs))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .focusRequester(nextCardPlayFocus)
+                                .heightIn(min = 36.dp)
+                                .tvClickable(shape = PillShape, focusScale = 1.06f) {
+                                    goToEpisode(nextEpisode)
+                                }
+                                .background(Color.White, PillShape)
+                                .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Putar sekarang",
+                                style = EditorialType.button,
+                                color = Ink,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .tvClickable(shape = PillShape, focusScale = 1.06f) {
+                                    dismissedNextCardEp = currentEp
+                                    autoNext = false
+                                }
+                                .background(Color.White.copy(alpha = 0.16f), PillShape)
+                                .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Batal",
+                                style = EditorialType.button,
+                                color = Color.White,
+                            )
                         }
                     }
                 }
@@ -2070,17 +2224,21 @@ fun PlayerScreen(
                 }
                 DarkPill("< Back") { onBack() }
             }
-            pairedDeviceName?.takeIf { it.isNotBlank() }?.let { name ->
-                Spacer(Modifier.height(Spacing.sm))
-                Text(
-                    text = "TV terhubung: $name",
-                    style = EditorialType.caption,
-                    color = TextSecondary,
-                )
+            if (seasons.isNotEmpty()) {
+                Spacer(Modifier.height(Spacing.lg))
+                SectionEyebrow("Season")
+                Spacer(Modifier.height(Spacing.xs))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    items(seasons, key = { it.se }) { season ->
+                        ChoicePill("Season ${season.se}", selected = season.se == currentSe) {
+                            selectSeason(season.se)
+                        }
+                    }
+                }
             }
             if (episodeNumbers.isNotEmpty()) {
                 Spacer(Modifier.height(Spacing.lg))
-                SectionEyebrow("Daftar episode")
+                SectionEyebrow(if (seasons.size > 1) "Daftar episode · Season $currentSe" else "Daftar episode")
                 Spacer(Modifier.height(Spacing.xs))
                 LazyColumn(
                     state = episodeListState,
@@ -2099,26 +2257,6 @@ fun PlayerScreen(
         }
         }
     }
-
-        if (pairingDialogOpen) {
-            PairingDialog(
-                isTv = isTvDevice,
-                onDismiss = {
-                    pairingDialogOpen = false
-                    isPairing = false
-                },
-                onPaired = { name ->
-                    pairedDeviceName = name
-                    pairingStatus = "done"
-                    pairingProgress = 100
-                    isPairing = false
-                    pairingDialogOpen = false
-                    // On a TV the paired account replaces the signed-out player:
-                    // leave the player so the shell lands on Home.
-                    if (isTvDevice) onBack()
-                },
-            )
-        }
 
         if (pickerOpen) {
             val currentId = SharedBackendClient.currentDevice?.id

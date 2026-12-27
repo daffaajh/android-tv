@@ -26,7 +26,41 @@ actual object DownloadStorageManager {
     private const val INTERNAL_ID = "internal"
     private const val DOCUMENTS_DIR_NAME = "documents"
 
+    private const val ROOT_EXT4_CACHE_TTL_MS = 5_000L
+    private const val ROOT_EXT4_TIMEOUT_MS = 3_000L
+
     actual val isSupported: Boolean = true
+
+    private data class RootExt4Volume(
+        val mountPoint: String,
+        val targetDir: String,
+        val uuid: String,
+        val displayIdentity: String,
+        val freeBytes: Long,
+        val totalBytes: Long,
+    )
+
+    @Volatile
+    private var cachedRootExt4Volumes: List<RootExt4Volume> = emptyList()
+
+    @Volatile
+    private var cachedRootExt4AtMs: Long = 0L
+
+    private val suBinaryPath: String? by lazy {
+        val candidates = listOf(
+            "/system/xbin/su",
+            "/system/bin/su",
+            "/sbin/su",
+            "/su/bin/su",
+            "/vendor/bin/su",
+        )
+        candidates.firstOrNull { path ->
+            runCatching { File(path).let { it.exists() && it.canExecute() } }.getOrDefault(false)
+        } ?: runCatching {
+            val out = runProcessWithTimeout(listOf("which", "su"), 1_000L)?.trim().orEmpty()
+            out.takeIf { it.startsWith("/") && File(it).exists() }
+        }.getOrNull()
+    }
 
     private data class RemovableCandidate(
         val id: String,
@@ -38,6 +72,7 @@ actual object DownloadStorageManager {
         val totalBytes: Long,
         val isWritable: Boolean,
         val statusNote: String?,
+        val isRootExt4: Boolean = false,
     )
 
     actual fun listOptions(): List<StorageOption> {
@@ -112,6 +147,41 @@ actual object DownloadStorageManager {
             )
         }
 
+        // 1b. Additive root ext4 USB fallback (silent no-op on non-root devices).
+        // Runs before the unmounted StorageManager pass so any ext4 volume we
+        // mount/prepare here deduplicates against StorageManager's "unready"
+        // entry for the same UUID and appears as ready & selectable.
+        detectAndPrepareRootExt4Volumes().forEach { ext4 ->
+            val targetDir = File(ext4.targetDir)
+            val canonicalTarget = canonicalPathOrNull(targetDir) ?: targetDir.absolutePath
+            val canonicalMount = canonicalPathOrNull(File(ext4.mountPoint))
+            if (!seenCanonicalPaths.add(canonicalTarget)) return@forEach
+            if (canonicalMount != null) seenCanonicalPaths.add(canonicalMount)
+
+            val uuidKey = ext4.uuid.trim().uppercase()
+            if (uuidKey.isNotEmpty() && !seenUuids.add(uuidKey)) return@forEach
+
+            val id = if (uuidKey.isNotEmpty()) {
+                "root_ext4:$uuidKey"
+            } else {
+                "root_ext4:${canonicalTarget.hashCode().toUInt().toString(16)}"
+            }
+            candidates.add(
+                RemovableCandidate(
+                    id = id,
+                    isUsb = true,
+                    description = ext4.displayIdentity,
+                    uuid = ext4.uuid.takeIf { it.isNotBlank() },
+                    path = targetDir.absolutePath,
+                    freeBytes = ext4.freeBytes,
+                    totalBytes = ext4.totalBytes,
+                    isWritable = true,
+                    statusNote = null,
+                    isRootExt4 = true,
+                ),
+            )
+        }
+
         // 2. Also surface removable volumes known to StorageManager that did not
         // produce a writable app external directory (e.g. unmounted, read-only,
         // or unsupported filesystem on a second USB port).
@@ -168,7 +238,7 @@ actual object DownloadStorageManager {
         val removableOptions = candidates.map { candidate ->
             val label = if (candidate.isUsb) {
                 usbIndex += 1
-                "Flashdisk $usbIndex"
+                if (candidate.isRootExt4) "Flashdisk $usbIndex (ext4)" else "Flashdisk $usbIndex"
             } else {
                 sdIndex += 1
                 if (sdCount == 1) "Kartu SD" else "Kartu SD $sdIndex"
@@ -255,8 +325,191 @@ actual object DownloadStorageManager {
             }
         }
 
+        cachedOrDetectRootExt4Volumes().forEach { ext4 ->
+            val dir = File(ext4.targetDir)
+            if (dir.exists() && dir.isDirectory) {
+                addDir(dir)
+            }
+        }
+
         return paths
     }
+
+    private fun cachedOrDetectRootExt4Volumes(): List<RootExt4Volume> {
+        if (suBinaryPath == null) return emptyList()
+        val now = System.currentTimeMillis()
+        if (now - cachedRootExt4AtMs <= ROOT_EXT4_CACHE_TTL_MS) {
+            return cachedRootExt4Volumes
+        }
+        return detectAndPrepareRootExt4Volumes()
+    }
+
+    /**
+     * Additive root-only fallback for ext4 USB flash drives (commonly used on
+     * rooted Android TV STBs where vold refuses to mount ext4 as public storage).
+     *
+     * Immediately returns [emptyList] on non-rooted devices without spawning any
+     * shell or touching standard FAT32/exFAT/NTFS/SD/Internal storage.
+     */
+    private fun detectAndPrepareRootExt4Volumes(): List<RootExt4Volume> {
+        val su = suBinaryPath ?: return emptyList()
+        val script = """
+            idx=0
+            seen_mnt=""
+            seen_uuid=""
+            emit_mount() {
+              mnt="${'$'}1"
+              dev="${'$'}2"
+              case "${'$'}mnt" in
+                /mnt/media_rw/*|/mnt/anyfilm_usb_*) ;;
+                *) return ;;
+              esac
+              case "${'$'}seen_mnt" in
+                *"|${'$'}mnt|"*) return ;;
+              esac
+              seen_mnt="${'$'}seen_mnt|${'$'}mnt|"
+              case "${'$'}mnt" in
+                /mnt/media_rw/*) chmod o+x /mnt/media_rw 2>/dev/null || true ;;
+              esac
+              target="${'$'}mnt/AnyFilm"
+              mkdir -p "${'$'}target" 2>/dev/null || return
+              chmod 0755 "${'$'}mnt" 2>/dev/null || chmod 0711 "${'$'}mnt" 2>/dev/null || true
+              chmod 0777 "${'$'}target" 2>/dev/null || true
+              uuid=""
+              label=""
+              if [ -n "${'$'}dev" ] && command -v blkid >/dev/null 2>&1; then
+                info=${'$'}(blkid "${'$'}dev" 2>/dev/null)
+                uuid=${'$'}(printf '%s\n' "${'$'}info" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+                label=${'$'}(printf '%s\n' "${'$'}info" | sed -n 's/.*LABEL="\([^"]*\)".*/\1/p')
+              fi
+              if [ -z "${'$'}uuid" ]; then
+                uuid="${'$'}{mnt##*/}"
+              fi
+              seen_uuid="${'$'}seen_uuid|${'$'}uuid|"
+              ident="${'$'}label"
+              if [ -z "${'$'}ident" ]; then
+                ident="USB ext4"
+              fi
+              printf '%s|%s|%s|%s\n' "${'$'}mnt" "${'$'}target" "${'$'}uuid" "${'$'}ident"
+            }
+            while read -r dev mnt fstype rest; do
+              if [ "${'$'}fstype" = "ext4" ]; then
+                emit_mount "${'$'}mnt" "${'$'}dev"
+              fi
+            done < /proc/mounts
+            for dev in /dev/block/vold/public:* /dev/block/sd*[0-9] /dev/block/sd[a-z]; do
+              [ -b "${'$'}dev" ] || continue
+              already=""
+              while read -r mdev mmnt mfstype mrest; do
+                if [ "${'$'}mdev" = "${'$'}dev" ]; then
+                  already="${'$'}mmnt"
+                  break
+                fi
+              done < /proc/mounts
+              [ -n "${'$'}already" ] && continue
+              info=${'$'}(blkid "${'$'}dev" 2>/dev/null)
+              case "${'$'}info" in
+                *'TYPE="ext4"'*) ;;
+                *) continue ;;
+              esac
+              duuid=${'$'}(printf '%s\n' "${'$'}info" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+              if [ -n "${'$'}duuid" ]; then
+                case "${'$'}seen_uuid" in
+                  *"|${'$'}duuid|"*) continue ;;
+                esac
+              fi
+              idx=${'$'}((idx + 1))
+              mnt="/mnt/anyfilm_usb_${'$'}idx"
+              while grep -q " ${'$'}mnt " /proc/mounts 2>/dev/null; do
+                idx=${'$'}((idx + 1))
+                mnt="/mnt/anyfilm_usb_${'$'}idx"
+              done
+              mkdir -p "${'$'}mnt" 2>/dev/null || continue
+              if mount -t ext4 "${'$'}dev" "${'$'}mnt" 2>/dev/null; then
+                emit_mount "${'$'}mnt" "${'$'}dev"
+              fi
+            done
+        """.trimIndent()
+
+        val output = runProcessWithTimeout(listOf(su, "-c", script), ROOT_EXT4_TIMEOUT_MS)
+        if (output.isNullOrBlank()) {
+            cachedRootExt4Volumes = emptyList()
+            cachedRootExt4AtMs = System.currentTimeMillis()
+            return emptyList()
+        }
+
+        val results = mutableListOf<RootExt4Volume>()
+        val seenTargets = mutableSetOf<String>()
+        output.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEach
+            val parts = line.split('|')
+            if (parts.size < 3) return@forEach
+            val mountPoint = parts[0].trim()
+            val targetDir = parts[1].trim()
+            val uuid = parts[2].trim()
+            val identity = parts.getOrNull(3)?.trim().orEmpty().ifEmpty { "USB ext4" }
+            if (mountPoint.isEmpty() || targetDir.isEmpty()) return@forEach
+            if (!mountPoint.startsWith("/mnt/media_rw/") && !mountPoint.startsWith("/mnt/anyfilm_usb_")) {
+                return@forEach
+            }
+            val targetFile = File(targetDir)
+            val writable = runCatching {
+                targetFile.exists() && targetFile.isDirectory && targetFile.canWrite()
+            }.getOrDefault(false)
+            if (!writable) return@forEach
+            val canonical = canonicalPathOrNull(targetFile) ?: targetFile.absolutePath
+            if (!seenTargets.add(canonical)) return@forEach
+            val (free, total) = statBytes(targetFile, File(mountPoint))
+            results.add(
+                RootExt4Volume(
+                    mountPoint = mountPoint,
+                    targetDir = targetFile.absolutePath,
+                    uuid = uuid.ifEmpty { File(mountPoint).name },
+                    displayIdentity = identity,
+                    freeBytes = free,
+                    totalBytes = total,
+                ),
+            )
+        }
+        cachedRootExt4Volumes = results
+        cachedRootExt4AtMs = System.currentTimeMillis()
+        return results
+    }
+
+    /**
+     * Runs a short-lived process with a hard timeout compatible with API 24+.
+     */
+    private fun runProcessWithTimeout(command: List<String>, timeoutMs: Long): String? =
+        runCatching {
+            val process = ProcessBuilder(command)
+                .redirectErrorStream(false)
+                .start()
+            val output = StringBuilder()
+            val reader = Thread {
+                runCatching {
+                    process.inputStream.bufferedReader().use { br ->
+                        output.append(br.readText())
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val waiter = Thread {
+                runCatching { process.waitFor() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            waiter.join(timeoutMs)
+            if (waiter.isAlive) {
+                runCatching { process.destroy() }
+                return null
+            }
+            reader.join(500L)
+            output.toString()
+        }.getOrNull()
 
     private fun isUsbVolume(isTvDevice: Boolean, description: String): Boolean =
         isTvDevice ||

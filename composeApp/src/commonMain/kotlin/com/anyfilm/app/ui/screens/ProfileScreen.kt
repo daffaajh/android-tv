@@ -52,7 +52,6 @@ import com.anyfilm.app.data.RealtimeHub
 import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.AppUpdateInfo
-import com.anyfilm.app.data.backend.BackendException
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.DownloadStorageManager
 import com.anyfilm.app.data.download.DownloadStore
@@ -729,19 +728,12 @@ private fun AccountScreen(
     var passwordError by remember { mutableStateOf<String?>(null) }
     var passwordNotice by remember { mutableStateOf<String?>(null) }
 
-    var backendOnline by remember {
-        mutableStateOf(RealtimeHub.isConnected || RealtimeHub.lastEvent != null)
-    }
-
     LaunchedEffect(RealtimeHub.lastEvent) {
         val event = RealtimeHub.lastEvent ?: return@LaunchedEffect
         if (event.type == RealtimeEvent.Type.SessionRevoked) {
             SyncService.stop()
             RealtimeHub.stop()
-            backendOnline = false
             onLoggedOut()
-        } else if (SharedBackendClient.isLoggedIn) {
-            backendOnline = true
         }
     }
 
@@ -749,11 +741,6 @@ private fun AccountScreen(
         accountEmail = SharedBackendClient.currentUser?.email.orEmpty()
         currentDeviceId = SharedBackendClient.currentDevice?.id
         deviceName = SharedBackendClient.currentDevice?.name.orEmpty()
-    }
-
-    /** A [BackendException] still means the server answered, so only network failures are offline. */
-    fun updateBackendStatus(error: Exception? = null) {
-        backendOnline = error == null || error is BackendException
     }
 
     fun startBackendServices() {
@@ -765,7 +752,6 @@ private fun AccountScreen(
         SyncService.stop()
         RealtimeHub.stop()
         RealtimeHub.lastEvent = null
-        backendOnline = false
     }
 
     suspend fun resendApnsToken() {
@@ -790,7 +776,6 @@ private fun AccountScreen(
                 syncAccountState()
                 if (SharedBackendClient.isLoggedIn) {
                     startBackendServices()
-                    updateBackendStatus()
                     resendApnsToken()
                     refreshKey += 1
                 } else {
@@ -805,7 +790,6 @@ private fun AccountScreen(
                 throw cancelled
             } catch (error: Exception) {
                 accountError = error.message ?: ""
-                updateBackendStatus(error)
             } finally {
                 accountBusy = false
             }
@@ -838,12 +822,10 @@ private fun AccountScreen(
                 confirmPasswordInput = ""
                 passwordNotice = "Password berhasil diubah."
                 syncAccountState()
-                updateBackendStatus()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 passwordError = error.message ?: ""
-                updateBackendStatus(error)
             } finally {
                 passwordBusy = false
             }
@@ -866,12 +848,10 @@ private fun AccountScreen(
                     online = device.online,
                 )
             }
-            backendOnline = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             devicesError = error.message ?: ""
-            updateBackendStatus(error)
         }
         devicesLoading = false
     }
@@ -1120,7 +1100,6 @@ private fun AccountScreen(
         }
         HorizontalDivider(color = TvCinemaStroke)
 
-        BackendStatusRow(online = backendOnline)
         SettingRow("Server backend", SharedBackendClient.baseUrl)
         Spacer(Modifier.height(Spacing.xxl))
     }
@@ -1339,36 +1318,6 @@ private fun UpdateNotice() {
         }
     }
     HorizontalDivider(color = TvCinemaStroke)
-}
-
-/** Backend connection indicator: green when the last call (or realtime event) succeeded. */
-@Composable
-private fun BackendStatusRow(online: Boolean) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(Spacing.sm)
-                    .background(if (online) Success else Slate, CircleShape),
-            )
-            Spacer(Modifier.width(Spacing.sm))
-            Text("Koneksi backend", style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold), color = TvFocusWhite)
-            Spacer(Modifier.width(Spacing.lg))
-            Text(
-                text = if (online) "Terhubung" else "Offline",
-                style = EditorialType.bodySm,
-                color = if (online) Success else TvCinemaMuted,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        HorizontalDivider(color = TvCinemaStroke)
-    }
 }
 
 /** Paired device card with online dot, TV/HP platform badge, and per-device logout. */

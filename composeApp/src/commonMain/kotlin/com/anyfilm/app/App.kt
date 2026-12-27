@@ -1,8 +1,8 @@
 package com.anyfilm.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,13 +13,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,8 +29,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.HandoffSession
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.PlaybackRequest
@@ -44,17 +57,23 @@ import com.anyfilm.app.data.download.DownloadStore
 import com.anyfilm.app.data.provider.SharedMovieBoxClient
 import com.anyfilm.app.theme.Amber
 import com.anyfilm.app.theme.AnyFilmTheme
+import com.anyfilm.app.theme.AppFontFamily
 import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.EditorialType
 import com.anyfilm.app.theme.HairlineDark
 import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
-import com.anyfilm.app.theme.Slate
 import com.anyfilm.app.theme.Spacing
-import com.anyfilm.app.theme.Success
 import com.anyfilm.app.theme.SurfaceDark
 import com.anyfilm.app.theme.TextHeadline
 import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.BottomBar
 import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.DownloadBanner
@@ -69,6 +88,7 @@ import com.anyfilm.app.ui.tv.LocalTvMode
 import com.anyfilm.app.ui.tv.TvDensityScale
 import com.anyfilm.app.ui.tv.TvOnboarding
 import com.anyfilm.app.ui.tv.TvPairingScreen
+import com.anyfilm.app.ui.tv.TvPillShape
 import com.anyfilm.app.ui.tv.TvTopBar
 import com.anyfilm.app.ui.tv.tvClickable
 import kotlinx.coroutines.CancellationException
@@ -121,11 +141,16 @@ private fun AppContent(tv: Boolean) {
         val handoffScope = rememberCoroutineScope()
         // TV only: onboarding ("belum terhubung") → QR pairing → Home.
         var tvPairingOpen by remember { mutableStateOf(false) }
+        // Track whether TV has been signed in during this session so any
+        // subsequent logout or remote revocation triggers the 10s countdown.
+        var wasSignedInOnTv by remember { mutableStateOf(tv && SharedBackendClient.isLoggedIn) }
+        var tvLogoutNoticeVisible by remember { mutableStateOf(false) }
         // Start any onboarding transition from a clean Home stack.
         val enterTvHome = {
             backStack.clear()
             backStack.add(Route.Home)
             tvPairingOpen = false
+            tvLogoutNoticeVisible = false
         }
 
         LaunchedEffect(Unit) {
@@ -139,8 +164,25 @@ private fun AppContent(tv: Boolean) {
         LaunchedEffect(tv) {
             while (true) {
                 loggedIn = SharedBackendClient.isLoggedIn
-                // On a TV waiting for pairing, pick up the adopted handoff fast.
-                delay(if (tv && !loggedIn) 800L else LOGIN_POLL_MS)
+                // Poll faster on TV so pairing adoption, manual logout, and
+                // 401 session invalidation are reflected promptly.
+                delay(if (tv) 600L else LOGIN_POLL_MS)
+            }
+        }
+
+        // Detect transition from signed-in → signed-out on TV (manual logout,
+        // remote device revocation, or 401 refresh failure) and show the 10s
+        // logout notice before returning directly to the QR scan screen.
+        LaunchedEffect(tv, loggedIn) {
+            if (!tv) return@LaunchedEffect
+            if (loggedIn) {
+                wasSignedInOnTv = true
+                tvLogoutNoticeVisible = false
+            } else if (wasSignedInOnTv) {
+                wasSignedInOnTv = false
+                tvLogoutNoticeVisible = true
+                backStack.clear()
+                backStack.add(Route.Home)
             }
         }
 
@@ -172,6 +214,9 @@ private fun AppContent(tv: Boolean) {
             val event = RealtimeHub.lastEvent
             when (event?.type) {
                 RealtimeEvent.Type.Ready -> SyncService.start()
+                RealtimeEvent.Type.SessionRevoked -> {
+                    loggedIn = SharedBackendClient.isLoggedIn
+                }
                 RealtimeEvent.Type.NewFilm -> realtimeBanner = event
                 RealtimeEvent.Type.PlaybackConflict -> realtimeBanner = event
                 RealtimeEvent.Type.Handoff -> {
@@ -226,13 +271,6 @@ private fun AppContent(tv: Boolean) {
         // returns to where it was opened from.
         val openDownloads: () -> Unit = {
             if (backStack.last() != Route.Downloads) push(Route.Downloads)
-        }
-        // Tapping the connection strip forces a fresh handshake. Clearing the
-        // last event turns the dot offline until the new connection reports in.
-        val reconnectRealtime: () -> Unit = {
-            RealtimeHub.stop()
-            RealtimeHub.lastEvent = null
-            RealtimeHub.start()
         }
 
         // Handoff: continue the other device's session here. Always resolve a
@@ -411,6 +449,18 @@ private fun AppContent(tv: Boolean) {
         // Pushed tab screens need a way back; Search draws its own header.
         val showShellBack = backStack.size > 1 && tabIndex >= 0 && current != Route.Search
 
+        // TV logout notice: 10-second countdown before returning straight to
+        // the QR scan screen (triggered by manual logout or remote revocation).
+        if (tv && tvLogoutNoticeVisible) {
+            TvLogoutNoticeOverlay(
+                onGoToScan = {
+                    tvLogoutNoticeVisible = false
+                    tvPairingOpen = true
+                },
+            )
+            return@run
+        }
+
         // TV first-run gate: cannot use the app until the TV is linked to an
         // account. The QR screen adopts the handed-off session and drops
         // straight into Home, so pairing never depends on visiting Profile.
@@ -434,9 +484,7 @@ private fun AppContent(tv: Boolean) {
                 TvTopBar(
                     activeIndex = tabIndex,
                     onSelect = selectTab,
-                    online = RealtimeHub.lastEvent != null,
                     activeDownloads = DownloadStore.active.size,
-                    onReconnect = reconnectRealtime,
                 )
             }
             if (showShellBack) {
@@ -530,48 +578,151 @@ private fun AppContent(tv: Boolean) {
             }
             DownloadBanner(onOpenDownloads = openDownloads)
             // TV navigation lives at the top of the screen; the phone keeps
-            // the bottom bar + connection strip unchanged.
+            // the bottom bar.
             if (tabIndex >= 0 && !tv) {
-                if (loggedIn) {
-                    ConnectionIndicator(
-                        online = RealtimeHub.lastEvent != null,
-                        onReconnect = reconnectRealtime,
-                    )
-                }
                 BottomBar(activeIndex = tabIndex, onSelect = selectTab)
             }
         }
     }
 }
 
+private const val TV_LOGOUT_COUNTDOWN_SECONDS = 10
+
 /**
- * Quiet connection strip above the tab bar: a dot plus the last known realtime
- * state. Tapping it forces a reconnect; it never navigates.
+ * Full-screen Obsidian Cinema notice shown on TV when the device is logged out
+ * (manually or remotely revoked). Counts down from 10 seconds before returning
+ * directly to the QR scan screen, with an immediate D-pad focused CTA.
  */
 @Composable
-private fun ConnectionIndicator(online: Boolean, onReconnect: () -> Unit) {
-    Row(
+private fun TvLogoutNoticeOverlay(
+    onGoToScan: () -> Unit,
+) {
+    var secondsLeft by remember { mutableIntStateOf(TV_LOGOUT_COUNTDOWN_SECONDS) }
+    val scanFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(120L)
+        runCatching { scanFocus.requestFocus() }
+    }
+
+    LaunchedEffect(Unit) {
+        while (secondsLeft > 0) {
+            delay(1_000L)
+            secondsLeft -= 1
+        }
+        onGoToScan()
+    }
+
+    val cardShape = RoundedCornerShape(24.dp)
+    val progress = (secondsLeft.toFloat() / TV_LOGOUT_COUNTDOWN_SECONDS.toFloat()).coerceIn(0f, 1f)
+
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                onClickLabel = if (online) "Sambung ulang" else "Coba sambung ulang",
-                onClick = onReconnect,
-            )
-            .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .fillMaxSize()
+            .background(TvCinemaSurface)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(TvCinemaCrimson.copy(alpha = 0.20f), Color.Transparent),
+                        center = Offset(size.width * 0.5f, size.height * 0.35f),
+                        radius = size.width * 0.55f,
+                    ),
+                )
+            }
+            .padding(horizontal = 48.dp, vertical = 32.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(6.dp)
-                .background(if (online) Success else Slate, CircleShape),
-        )
-        Spacer(Modifier.width(Spacing.xs))
-        Text(
-            text = if (online) "Backend online" else "Backend offline",
-            style = EditorialType.caption,
-            color = TextSecondary,
-        )
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, cardShape)
+                .padding(horizontal = 40.dp, vertical = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "SESI BERAKHIR",
+                style = EditorialType.labelBlack.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    letterSpacing = 1.6.sp,
+                ),
+                color = TvCinemaCrimson,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Perangkat telah ter-logout",
+                color = TvFocusWhite,
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 30.sp,
+                lineHeight = 36.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Silakan scan ulang kode QR dari HP Anda untuk menghubungkan kembali TV ini.",
+                style = EditorialType.body.copy(fontSize = 17.sp, lineHeight = 25.sp),
+                color = TvCinemaMuted,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(26.dp))
+            Text(
+                text = "Kembali ke halaman scan dalam $secondsLeft detik…",
+                style = EditorialType.bodySm.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = TvFocusWhite.copy(alpha = 0.90f),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(TvCinemaStroke),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(TvCinemaCrimson),
+                )
+            }
+            Spacer(Modifier.height(28.dp))
+            Box(
+                modifier = Modifier
+                    .focusRequester(scanFocus)
+                    .tvClickable(
+                        shape = TvPillShape,
+                        focusScale = 1.06f,
+                        glowColor = TvFocusWhite,
+                        role = Role.Button,
+                        onClickLabel = "Scan QR Sekarang",
+                        onClick = onGoToScan,
+                    )
+                    .clip(TvPillShape)
+                    .background(TvFocusWhite)
+                    .padding(horizontal = 32.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Scan QR Sekarang",
+                    color = TvCinemaInk,
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp,
+                    lineHeight = 20.sp,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
