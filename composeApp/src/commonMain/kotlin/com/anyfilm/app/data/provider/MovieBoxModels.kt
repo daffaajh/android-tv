@@ -397,11 +397,19 @@ fun recoverMediaUrlFromSignCookie(signCookie: String): String? {
     return cloudFrontUrl(signCookie) ?: urlPrefixUrl(signCookie)
 }
 
+/** Trims whitespace and upgrades protocol-relative URLs (`//...`) to `https://`. */
+fun normalizeStreamUrl(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+}
+
 /** Swaps a placeholder/expired URL for the one hidden in [signCookie], when decodable. */
 fun PlayStream.recoveredMediaUrl(): PlayStream {
-    val current = url.trim()
-    if (current.isNotEmpty() && !isPlaceholderMediaUrl(current)) return this
-    val decoded = recoverMediaUrlFromSignCookie(signCookie) ?: return this
+    val current = normalizeStreamUrl(url)
+    if (current.isNotEmpty() && !isPlaceholderMediaUrl(current)) {
+        return if (current == url) this else copy(url = current)
+    }
+    val decoded = recoverMediaUrlFromSignCookie(signCookie)?.let(::normalizeStreamUrl) ?: return this
     if (isPlaceholderMediaUrl(decoded)) return this
     return copy(url = decoded)
 }
@@ -414,13 +422,13 @@ fun bffErrorCode(raw: String): Int? {
 }
 
 /**
- * AVPlayer cannot play DASH manifests and the provider sometimes returns them,
- * which shows as a black player with a ticking clock. Placeholder/anti-piracy
- * URLs are equally useless.
+ * Rejects DASH manifests, unsupported codecs, placeholder/anti-piracy URLs,
+ * and cleartext `http://` URLs (blocked by Android's `usesCleartextTraffic=false`).
+ * Protocol-relative `//` URLs are upgraded to `https://` before validation.
  */
 fun PlayStream.isPlayable(): Boolean {
-    val u = url.trim().lowercase()
-    if (!u.startsWith("http")) return false
+    val u = normalizeStreamUrl(url).lowercase()
+    if (!u.startsWith("https://")) return false
     if (!isSupportedCodec) return false
     if (format.equals("DASH", ignoreCase = true) || u.contains(".mpd")) return false
     return !isPlaceholderMediaUrl(u)
@@ -506,8 +514,8 @@ fun parseTvPlayStreams(raw: String): List<PlayStream> = try {
     entries.mapNotNull { element ->
         val obj = element as? JsonObject ?: return@mapNotNull null
         val url = (obj.text("url") ?: obj.text("resourceLink") ?: obj.text("playUrl"))
-            ?.trim()
-            ?.takeIf { it.startsWith("http") && !isPlaceholderMediaUrl(it) }
+            ?.let(::normalizeStreamUrl)
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) && !isPlaceholderMediaUrl(it) }
             ?: return@mapNotNull null
         val resolution = obj.text("resolution") ?: obj.text("resolutions") ?: obj.text("quality") ?: ""
         val codec = obj.text("codecName") ?: obj.text("codec") ?: ""

@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.anyfilm.app.theme.TvFocusWhite
 import kotlinx.coroutines.delay
 
 /**
@@ -57,8 +59,8 @@ fun isTvUi(): Boolean = LocalTvMode.current
 /** Warm focus glow that follows the remote on TV. Brand orange, soft ring. */
 val TvGlowColor: Color = Color(0xFFFFA43A)
 
-/** Crisp ring drawn on the focused element itself. */
-val TvFocusRingColor: Color = Color(0xFFFFF1DC)
+/** Crisp pure-white ring drawn on the focused element itself (Netflix-style). */
+val TvFocusRingColor: Color = TvFocusWhite
 
 /** Default shape for focus rings on plain rows / buttons. */
 val TvDefaultShape: Shape = RoundedCornerShape(10.dp)
@@ -216,6 +218,7 @@ fun Modifier.tvFocusVisual(
         label = "tvFocusGlow",
     )
     return this
+        .zIndex(if (focused) 2f else 0f)
         .graphicsLayer {
             val s = scale.value
             scaleX = s
@@ -227,29 +230,26 @@ fun Modifier.tvFocusVisual(
             // change; per-frame animation only varies the stroke alpha.
             val base = shape.createOutline(size, layoutDirection, this)
 
-            val haloNearExpand = 1.5.dp.toPx()
-            val haloMidExpand = 4.5.dp.toPx()
-            val haloFarExpand = 8.dp.toPx()
+            val haloNearExpand = 2.dp.toPx()
+            val haloMidExpand = 5.5.dp.toPx()
+            val haloFarExpand = 10.dp.toPx()
             val haloNear = base.inflatedBy(haloNearExpand)
             val haloMid = base.inflatedBy(haloMidExpand)
             val haloFar = base.inflatedBy(haloFarExpand)
 
             val ringExpand = -1.25.dp.toPx()
-            val seamExpand = -2.75.dp.toPx()
-            val softNearExpand = -4.5.dp.toPx()
-            val softFarExpand = -6.5.dp.toPx()
+            val seamExpand = -3.dp.toPx()
+            val softNearExpand = -5.dp.toPx()
             val ring = base.inflatedBy(ringExpand)
             val seam = base.inflatedBy(seamExpand)
             val softNear = base.inflatedBy(softNearExpand)
-            val softFar = base.inflatedBy(softFarExpand)
 
             val haloNearWidth = 4.dp.toPx()
-            val haloMidWidth = 4.dp.toPx()
-            val haloFarWidth = 3.5.dp.toPx()
-            val ringWidth = 2.5.dp.toPx()
+            val haloMidWidth = 4.5.dp.toPx()
+            val haloFarWidth = 4.dp.toPx()
+            val ringWidth = 2.75.dp.toPx()
             val seamWidth = 1.5.dp.toPx()
             val softNearWidth = 2.dp.toPx()
-            val softFarWidth = 2.5.dp.toPx()
 
             val haloColor = glowColor
             val ringColor = TvFocusRingColor
@@ -258,17 +258,16 @@ fun Modifier.tvFocusVisual(
             onDrawWithContent {
                 val g = glow.value
                 if (g > 0.005f) {
-                    // Outer halo, behind the content so only the outward bleed shows.
-                    drawFocusLayer(haloNear, haloNearExpand, haloColor, 0.55f * g, haloNearWidth)
-                    drawFocusLayer(haloMid, haloMidExpand, haloColor, 0.30f * g, haloMidWidth)
+                    // Ambient outer halo behind the content so scaled cards float.
                     drawFocusLayer(haloFar, haloFarExpand, haloColor, 0.14f * g, haloFarWidth)
+                    drawFocusLayer(haloMid, haloMidExpand, haloColor, 0.28f * g, haloMidWidth)
+                    drawFocusLayer(haloNear, haloNearExpand, haloColor, 0.48f * g, haloNearWidth)
                 }
                 drawContent()
                 if (g > 0.005f) {
-                    // Inset treatment, on top of the content and always inside bounds.
-                    drawFocusLayer(softFar, softFarExpand, haloColor, 0.16f * g, softFarWidth)
-                    drawFocusLayer(softNear, softNearExpand, haloColor, 0.40f * g, softNearWidth)
-                    drawFocusLayer(seam, seamExpand, seamColor, 0.55f * g, seamWidth)
+                    // Inset crisp white border + dark seam so focus pops on bright posters.
+                    drawFocusLayer(softNear, softNearExpand, haloColor, 0.22f * g, softNearWidth)
+                    drawFocusLayer(seam, seamExpand, seamColor, 0.65f * g, seamWidth)
                     drawFocusLayer(ring, ringExpand, ringColor, g, ringWidth)
                 }
             }

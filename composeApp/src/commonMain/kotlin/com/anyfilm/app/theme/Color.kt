@@ -75,3 +75,19 @@ val SuccessContainer = Color(0xFF0D2A1B)
 val OnSuccessContainer = Color(0xFFB7EACB)
 val Warning = Amber
 val OnWarning = Ink
+
+// ── TV 10-foot cinema tokens ─────────────────────────────────────────────
+// Dark palette tuned for 10-foot viewing: near-black scrims, lifted cards
+// and translucent hairlines for the Netflix-style TV surfaces.
+val TvCinemaInk = Color(0xFF070708)        // scrim / hero base
+val TvCinemaSurface = Color(0xFF111114)    // page canvas under the hero
+val TvCinemaCard = Color(0xFF1C1C20)       // card fill
+val TvCinemaCardRaised = Color(0xFF232328) // raised card / sheet
+val TvCinemaStroke = Color(0x18FFFFFF)     // hairline border (≈10% white)
+val TvCinemaStrokeMed = Color(0x28FFFFFF)  // medium border (≈16% white)
+val TvCinemaMuted = Color(0xFFA7A7B0)      // secondary text on dark
+val TvFocusWhite = Color(0xFFFFFFFF)
+val TvCinemaCrimson = Color(0xFFE50914)    // Netflix-style cinema highlight / progress
+val TvCinemaCrimsonSoft = Color(0x29E50914) // soft crimson pill tint
+val TvCinemaGlass = Color(0xD9111114)      // translucent cinema top bar / chip fill
+val TvCinemaGlassLight = Color(0x24FFFFFF) // frosted secondary CTA fill on hero/detail

@@ -48,24 +48,29 @@ import androidx.compose.ui.unit.sp
 import com.anyfilm.app.PlatformBackHandler
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.Provider
+import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.provider.AniFamEpisode
 import com.anyfilm.app.data.provider.AniFamInfo
 import com.anyfilm.app.data.provider.AniFamRelated
 import com.anyfilm.app.data.provider.MovieBoxSeason
-import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.EditorialType
 import com.anyfilm.app.theme.FullShape
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
 import com.anyfilm.app.theme.OnErrorContainer
 import com.anyfilm.app.theme.Slate
-import com.anyfilm.app.theme.SurfaceDark
-import com.anyfilm.app.theme.SurfaceHigher
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextPrimary
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaGlass
+import com.anyfilm.app.theme.TvCinemaGlassLight
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.NetworkImage
 import com.anyfilm.app.ui.components.PlayMark
 import com.anyfilm.app.ui.components.friendlyErrorMessage
@@ -73,13 +78,13 @@ import com.anyfilm.app.ui.screens.EditorialMeta
 
 // ── 10-foot measures for a 1280x720dp STB canvas (no density shrink) ─────
 
-private val TvDetailPad = 36.dp
-private val TvDetailTopInset = 74.dp
-private val TvHeroPosterWidth = 192.dp
-private val TvHeroGap = 30.dp
-private val TvEpisodeCardWidth = 184.dp
-private val TvEpisodeCardHeight = 120.dp
-private val TvRelatedCardWidth = 150.dp
+private val TvDetailPad = 40.dp
+private val TvDetailTopInset = 78.dp
+private val TvHeroPosterWidth = 196.dp
+private val TvHeroGap = 32.dp
+private val TvEpisodeCardWidth = 216.dp
+private val TvEpisodeCardHeight = 124.dp
+private val TvRelatedCardWidth = 156.dp
 
 private val TvDetailPosterShape = RoundedCornerShape(14.dp)
 private val TvDetailCardShape = RoundedCornerShape(12.dp)
@@ -87,14 +92,13 @@ private val TvDetailCardShape = RoundedCornerShape(12.dp)
 private val TvDetailEyebrowStyle =
     EditorialType.labelBlack.copy(fontSize = 12.sp, lineHeight = 14.sp, letterSpacing = 1.5.sp)
 private val TvDetailTitleStyle =
-    EditorialType.headlineLg.copy(fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+    EditorialType.headlineLg.copy(fontSize = 38.sp, lineHeight = 44.sp, fontWeight = FontWeight.Black)
 private val TvDetailSectionTitleStyle =
-    EditorialType.headlineSm.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
-private val TvDetailMetaStyle = EditorialType.body.copy(fontSize = 16.sp, lineHeight = 22.sp)
+    EditorialType.headlineSm.copy(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
 private val TvDetailMetaSmallStyle = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp)
-private val TvDetailBodyStyle = EditorialType.body.copy(fontSize = 15.sp, lineHeight = 21.sp)
+private val TvDetailBodyStyle = EditorialType.body.copy(fontSize = 15.sp, lineHeight = 22.sp)
 private val TvDetailButtonStyle =
-    EditorialType.headlineSm.copy(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+    EditorialType.headlineSm.copy(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Black)
 
 /**
  * Netflix/Disney-style 10-foot detail page for MovieBox and Internet Archive
@@ -143,7 +147,7 @@ internal fun TvDetailContent(
     // Remote/Back key leaves the detail route (same action as the Back chip).
     PlatformBackHandler(enabled = true, onBack = onBack)
 
-    Box(modifier.fillMaxSize().background(CanvasDark)) {
+    Box(modifier.fillMaxSize().background(TvCinemaSurface)) {
         TvDetailBackdrop(posterUrl = movie.posterUrl)
 
         when {
@@ -184,10 +188,16 @@ internal fun TvDetailContent(
                         },
                     )
                 }
-                val playLabel = if (isSeries && episodeCount > 0) {
-                    "Tonton S${activeSeason}E$selectedEpisode"
+                val hasSelectedProgress = if (isSeries && episodeCount > 0) {
+                    WatchHistory.resumeFor(movie.id, activeSeason, selectedEpisode) != null
                 } else {
-                    "Tonton"
+                    WatchHistory.resumeFor(movie.id, 1, 1) != null
+                }
+                val playLabel = when {
+                    isSeries && episodeCount > 0 && hasSelectedProgress -> "Lanjutkan S${activeSeason}E$selectedEpisode"
+                    isSeries && episodeCount > 0 -> "Putar S${activeSeason}E$selectedEpisode"
+                    hasSelectedProgress -> "Lanjutkan"
+                    else -> "Putar"
                 }
                 val watchLabel = when {
                     watchlistBusy -> "Memproses…"
@@ -199,7 +209,7 @@ internal fun TvDetailContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = TvDetailTopInset, bottom = 40.dp),
+                        .padding(top = TvDetailTopInset, bottom = 44.dp),
                 ) {
                     // ── Hero: poster left, metadata + description + CTA right ──
                     Row(
@@ -209,27 +219,28 @@ internal fun TvDetailContent(
                         TvHeroPoster(posterUrl = movie.posterUrl, title = title)
                         Spacer(Modifier.width(TvHeroGap))
                         Column(Modifier.weight(1f)) {
-                            Text(text = eyebrow, style = TvDetailEyebrowStyle, color = JazeeraOrange)
-                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .background(TvCinemaCrimsonSoft, RoundedCornerShape(4.dp))
+                                    .border(1.dp, TvCinemaCrimson.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(text = eyebrow, style = TvDetailEyebrowStyle, color = TvFocusWhite)
+                            }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = title,
                                 style = TvDetailTitleStyle,
-                                color = TextHeadline,
+                                color = TvFocusWhite,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (metaParts.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = metaParts.joinToString("  ·  "),
-                                    style = TvDetailMetaStyle,
-                                    color = TextSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Spacer(Modifier.height(10.dp))
+                                TvMetaChips(items = metaParts)
                             }
                             if (editorial.genres.isNotEmpty()) {
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 TvGenrePills(genres = editorial.genres.take(6))
                             }
                             if (description.isNotBlank()) {
@@ -237,12 +248,12 @@ internal fun TvDetailContent(
                                 Text(
                                     text = description,
                                     style = TvDetailBodyStyle,
-                                    color = TextSecondary,
-                                    maxLines = 7,
+                                    color = TvCinemaMuted,
+                                    maxLines = 6,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(18.dp))
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -257,7 +268,7 @@ internal fun TvDetailContent(
                                     Text(
                                         text = watchlistNote,
                                         style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                                        color = TextSecondary,
+                                        color = TvCinemaMuted,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
@@ -273,7 +284,7 @@ internal fun TvDetailContent(
 
                     // ── Season pills (only when the series has more than one) ──
                     if (seasons.size > 1) {
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(22.dp))
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = TvDetailPad),
@@ -287,7 +298,7 @@ internal fun TvDetailContent(
                             // crash the rail with a duplicate key.
                             items(seasons) { season ->
                                 TvChoicePill(
-                                    label = "S${season.se}",
+                                    label = "Season ${season.se}",
                                     selected = season.se == activeSeason,
                                     onClick = { if (season.se != activeSeason) onSelectSeason(season.se) },
                                 )
@@ -297,7 +308,7 @@ internal fun TvDetailContent(
 
                     // ── Episode rail: one card per episode, OK selects + plays ──
                     if (episodeCount > 0) {
-                        Spacer(Modifier.height(if (seasons.size > 1) 14.dp else 18.dp))
+                        Spacer(Modifier.height(if (seasons.size > 1) 16.dp else 22.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = TvDetailPad),
                             verticalAlignment = Alignment.CenterVertically,
@@ -307,7 +318,7 @@ internal fun TvDetailContent(
                             Text(
                                 text = "S$activeSeason · $episodeCount episode",
                                 style = TvDetailMetaSmallStyle,
-                                color = TextSecondary,
+                                color = TvCinemaMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -316,11 +327,11 @@ internal fun TvDetailContent(
                             Text(
                                 text = "Dipilih E$selectedEpisode",
                                 style = TvDetailMetaSmallStyle.copy(fontWeight = FontWeight.Bold),
-                                color = JazeeraOrange,
+                                color = TvCinemaCrimson,
                                 maxLines = 1,
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         val episodeListState = rememberLazyListState()
                         LaunchedEffect(activeSeason) {
                             // A new season always restarts the selection at E1.
@@ -329,14 +340,16 @@ internal fun TvDetailContent(
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             state = episodeListState,
-                            contentPadding = PaddingValues(horizontal = TvDetailPad),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = TvDetailPad, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             items((1..episodeCount).toList(), key = { it }) { episode ->
+                                val progress = WatchHistory.resumeFor(movie.id, activeSeason, episode)?.progress ?: 0f
                                 TvEpisodeCard(
                                     number = episode,
                                     title = "Episode $episode",
                                     selected = episode == selectedEpisode,
+                                    progress = progress,
                                     onClick = {
                                         onSelectEpisode(episode)
                                         onPlayEpisode(activeSeason, episode)
@@ -348,16 +361,16 @@ internal fun TvDetailContent(
 
                     // ── Related rail ──
                     if (related.isNotEmpty()) {
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(26.dp))
                         TvSectionHeader(
                             text = "Judul lainnya",
                             modifier = Modifier.padding(horizontal = TvDetailPad),
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = TvDetailPad),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = TvDetailPad, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             // Index keys: related cards come straight from the catalog
                             // and a duplicate id must never crash the rail.
@@ -373,7 +386,7 @@ internal fun TvDetailContent(
                     }
                 }
 
-                // Initial focus: the big orange play pill for this title.
+                // Initial focus: the primary play pill for this title.
                 TvRequestInitialFocus(playFocus, key = movie.id)
             }
         }
@@ -427,7 +440,7 @@ internal fun TvAniFamDetailContent(
     // Remote/Back key pops the internal related-title stack first, then leaves.
     PlatformBackHandler(enabled = true, onBack = onBack)
 
-    Box(modifier.fillMaxSize().background(CanvasDark)) {
+    Box(modifier.fillMaxSize().background(TvCinemaSurface)) {
         TvDetailBackdrop(posterUrl = info?.posterUrl?.takeIf { it.isNotBlank() } ?: movie.posterUrl)
 
         when {
@@ -460,7 +473,7 @@ internal fun TvAniFamDetailContent(
                     if (detail.subCount > 0) add("Sub ${detail.subCount}")
                     if (detail.dubCount > 0) add("Dub ${detail.dubCount}")
                 }
-                val playLabel = selectedEpisodeItem?.let { "Tonton E${it.number}" } ?: "Tonton"
+                val playLabel = selectedEpisodeItem?.let { "Putar E${it.number}" } ?: "Putar"
                 val watchLabel = when {
                     watchlistBusy -> "Memproses…"
                     watchlistSaved -> "Tersimpan ✓"
@@ -471,7 +484,7 @@ internal fun TvAniFamDetailContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = TvDetailTopInset, bottom = 40.dp),
+                        .padding(top = TvDetailTopInset, bottom = 44.dp),
                 ) {
                     // ── Hero ──
                     Row(
@@ -481,27 +494,28 @@ internal fun TvAniFamDetailContent(
                         TvHeroPoster(posterUrl = posterUrl, title = title)
                         Spacer(Modifier.width(TvHeroGap))
                         Column(Modifier.weight(1f)) {
-                            Text(text = "ANIME · ANIFAM", style = TvDetailEyebrowStyle, color = JazeeraOrange)
-                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .background(TvCinemaCrimsonSoft, RoundedCornerShape(4.dp))
+                                    .border(1.dp, TvCinemaCrimson.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(text = "ANIME · ANIFAM", style = TvDetailEyebrowStyle, color = TvFocusWhite)
+                            }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = title,
                                 style = TvDetailTitleStyle,
-                                color = TextHeadline,
+                                color = TvFocusWhite,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (metaParts.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = metaParts.joinToString("  ·  "),
-                                    style = TvDetailMetaStyle,
-                                    color = TextSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Spacer(Modifier.height(10.dp))
+                                TvMetaChips(items = metaParts)
                             }
                             if (detail.genres.isNotEmpty()) {
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 TvGenrePills(genres = detail.genres.take(6))
                             }
                             if (detail.synopsis.isNotBlank()) {
@@ -509,12 +523,12 @@ internal fun TvAniFamDetailContent(
                                 Text(
                                     text = detail.synopsis,
                                     style = TvDetailBodyStyle,
-                                    color = TextSecondary,
-                                    maxLines = 7,
+                                    color = TvCinemaMuted,
+                                    maxLines = 6,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(18.dp))
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -526,7 +540,7 @@ internal fun TvAniFamDetailContent(
                                 )
                                 if (continueEpisodeNumber != null) {
                                     TvSecondaryAction(
-                                        text = "Lanjut E$continueEpisodeNumber",
+                                        text = "Lanjutkan E$continueEpisodeNumber",
                                         onClick = onContinue,
                                     )
                                 }
@@ -549,7 +563,7 @@ internal fun TvAniFamDetailContent(
                                     Text(
                                         text = watchlistNote,
                                         style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                                        color = TextSecondary,
+                                        color = TvCinemaMuted,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
@@ -565,7 +579,7 @@ internal fun TvAniFamDetailContent(
                                 Text(
                                     text = continueNote,
                                     style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                                    color = TextSecondary,
+                                    color = TvCinemaMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -575,7 +589,7 @@ internal fun TvAniFamDetailContent(
                                 Text(
                                     text = "Belum ada episode tersedia.",
                                     style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                                    color = TextSecondary,
+                                    color = TvCinemaMuted,
                                 )
                             }
                         }
@@ -583,7 +597,7 @@ internal fun TvAniFamDetailContent(
 
                     // ── Episode rail ──
                     if (episodes.isNotEmpty()) {
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(22.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = TvDetailPad),
                             verticalAlignment = Alignment.CenterVertically,
@@ -593,7 +607,7 @@ internal fun TvAniFamDetailContent(
                             Text(
                                 text = "${episodes.size} episode · track ${if (track == "dub") "Dub" else "Sub"}",
                                 style = TvDetailMetaSmallStyle,
-                                color = TextSecondary,
+                                color = TvCinemaMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -602,15 +616,15 @@ internal fun TvAniFamDetailContent(
                             Text(
                                 text = "Dipilih E$selectedEpisode",
                                 style = TvDetailMetaSmallStyle.copy(fontWeight = FontWeight.Bold),
-                                color = JazeeraOrange,
+                                color = TvCinemaCrimson,
                                 maxLines = 1,
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = TvDetailPad),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = TvDetailPad, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             // Position keys: the list is already sorted/unique, and
                             // a malformed API row must never crash the rail.
@@ -619,12 +633,14 @@ internal fun TvAniFamDetailContent(
                                     if (episode.hasSub) add("SUB")
                                     if (episode.hasDub) add("DUB")
                                 }
+                                val progress = WatchHistory.resumeFor(movie.id, 1, episode.number)?.progress ?: 0f
                                 TvEpisodeCard(
                                     number = episode.number,
                                     title = episode.title.ifBlank { "Episode ${episode.number}" },
                                     badge = badges.joinToString(" · ").takeIf { it.isNotBlank() },
                                     selected = episode.number == selectedEpisode,
                                     busy = busyEpisode == episode.number,
+                                    progress = progress,
                                     onClick = { onPlayEpisode(episode.number) },
                                 )
                             }
@@ -633,16 +649,16 @@ internal fun TvAniFamDetailContent(
 
                     // ── Related / recommended rail ──
                     if (related.isNotEmpty()) {
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(26.dp))
                         TvSectionHeader(
                             text = "Judul lainnya",
                             modifier = Modifier.padding(horizontal = TvDetailPad),
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = TvDetailPad),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = TvDetailPad, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             items(related) { item ->
                                 TvRelatedCard(
@@ -686,45 +702,44 @@ private fun TvDetailTopScrim() {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(76.dp)
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(CanvasDark.copy(alpha = 0.94f), CanvasDark.copy(alpha = 0f)),
+                    colors = listOf(TvCinemaInk.copy(alpha = 0.94f), Color.Transparent),
                 ),
             ),
     )
 }
 
 /**
- * Atmospheric, static backdrop: the poster dimmed full-bleed with dark
- * gradients for text contrast and a warm ember glow behind the hero poster.
- * No blur/animation (cheap on low-end TV boxes).
+ * Full-bleed cinema backdrop: poster art veiled with layered obsidian scrims
+ * and a subtle crimson radial glow behind the hero poster.
  */
 @Composable
 private fun TvDetailBackdrop(posterUrl: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().background(CanvasDark)) {
+    Box(modifier.fillMaxSize().background(TvCinemaSurface)) {
         if (posterUrl.isNotBlank()) {
             NetworkImage(
                 url = posterUrl,
-                modifier = Modifier.fillMaxSize().alpha(0.30f),
+                modifier = Modifier.fillMaxSize().alpha(0.36f),
                 contentDescription = null,
             )
         }
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to CanvasDark.copy(alpha = 0.40f),
-                    0.5f to CanvasDark.copy(alpha = 0.58f),
-                    1f to CanvasDark.copy(alpha = 0.96f),
+                    0f to TvCinemaInk.copy(alpha = 0.42f),
+                    0.48f to TvCinemaSurface.copy(alpha = 0.62f),
+                    1f to TvCinemaSurface.copy(alpha = 0.98f),
                 ),
             ),
         )
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    0f to CanvasDark.copy(alpha = 0.90f),
-                    0.45f to CanvasDark.copy(alpha = 0.28f),
-                    1f to CanvasDark.copy(alpha = 0.68f),
+                    0f to TvCinemaInk.copy(alpha = 0.92f),
+                    0.46f to TvCinemaInk.copy(alpha = 0.34f),
+                    1f to TvCinemaInk.copy(alpha = 0.72f),
                 ),
             ),
         )
@@ -732,9 +747,9 @@ private fun TvDetailBackdrop(posterUrl: String, modifier: Modifier = Modifier) {
             Modifier.fillMaxSize().drawBehind {
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(JazeeraOrange.copy(alpha = 0.15f), Color.Transparent),
-                        center = Offset(size.width * 0.15f, size.height * 0.30f),
-                        radius = size.width * 0.46f,
+                        colors = listOf(TvCinemaCrimson.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.16f, size.height * 0.30f),
+                        radius = size.width * 0.48f,
                     ),
                 )
             },
@@ -752,23 +767,30 @@ private fun TvBackChip(
     val base = if (focusRequester != null) modifier.focusRequester(focusRequester) else modifier
     Box(
         modifier = base
-            .tvClickable(shape = FullShape, focusScale = 1.06f, onClickLabel = "Kembali", role = Role.Button, onClick = onBack)
+            .tvClickable(
+                shape = FullShape,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
+                onClickLabel = "Kembali",
+                role = Role.Button,
+                onClick = onBack,
+            )
             .clip(FullShape)
-            .background(SurfaceDark.copy(alpha = 0.88f))
-            .border(1.dp, TextPrimary.copy(alpha = 0.20f), FullShape)
+            .background(TvCinemaGlass)
+            .border(1.dp, TvCinemaStrokeMed, FullShape)
             .padding(horizontal = 18.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "← Kembali",
             style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
-            color = TextHeadline,
+            color = TvFocusWhite,
             maxLines = 1,
         )
     }
 }
 
-/** Large 2:3 hero poster with a soft drop shadow and hairline edge. */
+/** Large 2:3 hero poster with a deep cinema shadow and crisp hairline edge. */
 @Composable
 private fun TvHeroPoster(posterUrl: String, title: String, modifier: Modifier = Modifier) {
     Box(
@@ -776,15 +798,15 @@ private fun TvHeroPoster(posterUrl: String, title: String, modifier: Modifier = 
             .width(TvHeroPosterWidth)
             .aspectRatio(2f / 3f)
             .shadow(
-                elevation = 24.dp,
+                elevation = 28.dp,
                 shape = TvDetailPosterShape,
                 clip = false,
                 ambientColor = Color.Black,
                 spotColor = Color.Black,
             )
             .clip(TvDetailPosterShape)
-            .background(SurfaceHigher)
-            .border(1.dp, TextPrimary.copy(alpha = 0.14f), TvDetailPosterShape),
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStrokeMed, TvDetailPosterShape),
         contentAlignment = Alignment.Center,
     ) {
         if (posterUrl.isNotBlank()) {
@@ -800,13 +822,42 @@ private fun TvHeroPoster(posterUrl: String, title: String, modifier: Modifier = 
     }
 }
 
-/** Static section header: brand orange accent bar + 20sp bold label. */
+/** Static section header: crimson accent bar + 21sp bold white label. */
 @Composable
 private fun TvSectionHeader(text: String, modifier: Modifier = Modifier) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(5.dp).height(20.dp).background(JazeeraOrange))
+        Box(Modifier.width(4.dp).height(20.dp).background(TvCinemaCrimson, RoundedCornerShape(2.dp)))
         Spacer(Modifier.width(10.dp))
-        Text(text = text, style = TvDetailSectionTitleStyle, color = TextHeadline, maxLines = 1)
+        Text(text = text, style = TvDetailSectionTitleStyle, color = TvFocusWhite, maxLines = 1)
+    }
+}
+
+/** Crisp obsidian metadata chips (year, rating, duration, country, episode count). */
+@Composable
+private fun TvMetaChips(items: List<String>, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items.forEach { item ->
+            val isRating = item.startsWith("★")
+            Text(
+                text = item,
+                style = EditorialType.caption.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = if (isRating) FontWeight.Black else FontWeight.SemiBold,
+                ),
+                color = if (isRating) JazeeraOrange else TvFocusWhite,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(TvCinemaCardRaised.copy(alpha = 0.90f))
+                    .border(1.dp, TvCinemaStroke, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
     }
 }
 
@@ -820,19 +871,20 @@ private fun TvGenrePills(genres: List<String>, modifier: Modifier = Modifier) {
         genres.forEach { genre ->
             Text(
                 text = genre,
-                style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
-                color = TextPrimary,
+                style = EditorialType.caption.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = TvCinemaMuted,
                 maxLines = 1,
                 modifier = Modifier
                     .clip(FullShape)
-                    .background(Graphite.copy(alpha = 0.88f))
-                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                    .background(TvCinemaCard.copy(alpha = 0.85f))
+                    .border(1.dp, TvCinemaStroke, FullShape)
+                    .padding(horizontal = 11.dp, vertical = 4.dp),
             )
         }
     }
 }
 
-/** Primary CTA: big brand-orange pill with a play mark ("Tonton" / "Tonton S1E2"). */
+/** Primary CTA: Netflix-style pure white pill with dark play mark ("Putar" / "Lanjutkan"). */
 @Composable
 private fun TvPrimaryAction(
     text: String,
@@ -841,19 +893,26 @@ private fun TvPrimaryAction(
 ) {
     Row(
         modifier = modifier
-            .tvClickable(shape = FullShape, focusScale = 1.06f, onClickLabel = text, role = Role.Button, onClick = onClick)
+            .tvClickable(
+                shape = FullShape,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
+                onClickLabel = text,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .clip(FullShape)
-            .background(JazeeraOrange)
-            .padding(horizontal = 26.dp, vertical = 13.dp),
+            .background(TvFocusWhite)
+            .padding(horizontal = 28.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayMark(Modifier.size(13.dp), tint = Ink)
+        PlayMark(Modifier.size(14.dp), tint = TvCinemaInk)
         Spacer(Modifier.width(10.dp))
-        Text(text = text, style = TvDetailButtonStyle, color = Ink, maxLines = 1)
+        Text(text = text, style = TvDetailButtonStyle, color = TvCinemaInk, maxLines = 1)
     }
 }
 
-/** Secondary pill action (watchlist, continue watching). */
+/** Secondary pill action (watchlist, continue watching) in frosted cinema glass. */
 @Composable
 private fun TvSecondaryAction(
     text: String,
@@ -862,17 +921,24 @@ private fun TvSecondaryAction(
 ) {
     Box(
         modifier = modifier
-            .tvClickable(shape = FullShape, focusScale = 1.05f, onClickLabel = text, role = Role.Button, onClick = onClick)
+            .tvClickable(
+                shape = FullShape,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
+                onClickLabel = text,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .clip(FullShape)
-            .background(SurfaceHigher.copy(alpha = 0.94f))
-            .border(1.dp, TextPrimary.copy(alpha = 0.22f), FullShape)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .background(TvCinemaGlassLight)
+            .border(1.dp, TvCinemaStrokeMed, FullShape)
+            .padding(horizontal = 22.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             style = EditorialType.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-            color = TextHeadline,
+            color = TvFocusWhite,
             maxLines = 1,
         )
     }
@@ -888,25 +954,32 @@ private fun TvChoicePill(
 ) {
     Box(
         modifier = modifier
-            .tvSelectable(selected = selected, shape = FullShape, focusScale = 1.07f, role = Role.Tab, onClick = onClick)
+            .tvSelectable(
+                selected = selected,
+                shape = FullShape,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
+                role = Role.Tab,
+                onClick = onClick,
+            )
             .clip(FullShape)
-            .background(if (selected) TextHeadline else SurfaceHigher.copy(alpha = 0.94f))
-            .border(1.dp, if (selected) Color.Transparent else TextPrimary.copy(alpha = 0.22f), FullShape)
+            .background(if (selected) TvFocusWhite else TvCinemaCardRaised)
+            .border(1.dp, if (selected) Color.Transparent else TvCinemaStrokeMed, FullShape)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = EditorialType.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-            color = if (selected) Ink else TextHeadline,
+            style = EditorialType.body.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+            color = if (selected) TvCinemaInk else TvFocusWhite,
             maxLines = 1,
         )
     }
 }
 
 /**
- * Episode card for the horizontal rail: big "E{n}" + title (+ optional
- * availability badge). Selected = orange border/number; focused = shared glow.
+ * Episode card for the horizontal rail: obsidian card with episode number,
+ * title, optional SUB/DUB badge, selected indicator, and watch-progress bar.
  */
 @Composable
 private fun TvEpisodeCard(
@@ -917,53 +990,88 @@ private fun TvEpisodeCard(
     modifier: Modifier = Modifier,
     badge: String? = null,
     busy: Boolean = false,
+    progress: Float = 0f,
 ) {
-    Column(
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    Box(
         modifier = modifier
             .width(TvEpisodeCardWidth)
             .height(TvEpisodeCardHeight)
             .tvClickable(
                 shape = TvDetailCardShape,
-                focusScale = 1.05f,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
                 onClickLabel = "Putar E$number",
                 role = Role.Button,
                 onClick = onClick,
             )
             .clip(TvDetailCardShape)
-            .background(if (selected) SurfaceHigher else SurfaceDark.copy(alpha = 0.94f))
-            .border(if (selected) 2.dp else 1.dp, if (selected) JazeeraOrange else TextPrimary.copy(alpha = 0.10f), TvDetailCardShape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .background(if (selected) TvCinemaCardRaised else TvCinemaCard)
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (selected) TvCinemaCrimson else TvCinemaStroke,
+                TvDetailCardShape,
+            ),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "E$number",
-                style = EditorialType.headlineMd.copy(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
-                color = if (selected) JazeeraOrange else TextPrimary,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            when {
-                busy -> Text("…", style = EditorialType.headlineSm, color = TextSecondary)
-                selected -> PlayMark(Modifier.size(14.dp), tint = JazeeraOrange)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = if (clampedProgress > 0f) 14.dp else 12.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "E$number",
+                    style = EditorialType.headlineMd.copy(fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Black),
+                    color = if (selected) TvCinemaCrimson else TvFocusWhite,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                when {
+                    busy -> Text("…", style = EditorialType.headlineSm, color = TvCinemaMuted)
+                    selected -> Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .background(TvCinemaCrimsonSoft, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PlayMark(Modifier.size(11.dp), tint = TvFocusWhite)
+                    }
+                }
             }
-        }
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = title,
-            style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
-            color = if (selected) TextHeadline else TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (!badge.isNullOrBlank()) {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.weight(1f))
             Text(
-                text = badge,
-                style = EditorialType.caption.copy(fontSize = 11.sp, lineHeight = 14.sp),
-                color = TextSecondary,
+                text = title,
+                style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+                color = if (selected) TvFocusWhite else TvFocusWhite.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!badge.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = badge,
+                    style = EditorialType.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold),
+                    color = TvCinemaMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (clampedProgress > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(TvFocusWhite.copy(alpha = 0.16f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(clampedProgress)
+                        .height(4.dp)
+                        .background(TvCinemaCrimson),
+                )
+            }
         }
     }
 }
@@ -981,14 +1089,22 @@ private fun TvRelatedCard(
     Column(
         modifier = modifier
             .width(TvRelatedCardWidth)
-            .tvClickable(shape = TvDetailCardShape, focusScale = 1.06f, onClickLabel = title, role = Role.Button, onClick = onClick),
+            .tvClickable(
+                shape = TvDetailCardShape,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
+                onClickLabel = title,
+                role = Role.Button,
+                onClick = onClick,
+            ),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(TvDetailCardShape)
-                .background(SurfaceHigher),
+                .background(TvCinemaCard)
+                .border(1.dp, TvCinemaStroke, TvDetailCardShape),
             contentAlignment = Alignment.Center,
         ) {
             if (!posterUrl.isNullOrBlank()) {
@@ -1004,13 +1120,13 @@ private fun TvRelatedCard(
                 Text(
                     text = badge,
                     style = EditorialType.caption.copy(fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Black),
-                    color = Ink,
+                    color = TvFocusWhite,
                     maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(TextPrimary)
+                        .background(TvCinemaCrimson)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -1018,8 +1134,8 @@ private fun TvRelatedCard(
         Spacer(Modifier.height(8.dp))
         Text(
             text = title,
-            style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold),
-            color = TextHeadline,
+            style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+            color = TvFocusWhite,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1028,7 +1144,7 @@ private fun TvRelatedCard(
             Text(
                 text = meta,
                 style = EditorialType.caption,
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1062,30 +1178,30 @@ private fun TvDetailLoading(modifier: Modifier = Modifier) {
                     .width(TvHeroPosterWidth)
                     .aspectRatio(2f / 3f)
                     .clip(TvDetailPosterShape)
-                    .background(SurfaceHigher),
+                    .background(TvCinemaCard),
             )
             Spacer(Modifier.width(TvHeroGap))
             Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                Box(Modifier.width(140.dp).height(12.dp).background(Graphite))
+                Box(Modifier.width(140.dp).height(12.dp).background(TvCinemaCardRaised, RoundedCornerShape(4.dp)))
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth(0.62f).height(34.dp).background(SurfaceHigher))
+                Box(Modifier.fillMaxWidth(0.62f).height(36.dp).background(TvCinemaCardRaised, RoundedCornerShape(6.dp)))
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth(0.42f).height(14.dp).background(Graphite))
+                Box(Modifier.fillMaxWidth(0.42f).height(14.dp).background(TvCinemaCard, RoundedCornerShape(4.dp)))
                 Spacer(Modifier.height(16.dp))
-                Box(Modifier.fillMaxWidth(0.92f).height(12.dp).background(Graphite))
+                Box(Modifier.fillMaxWidth(0.92f).height(12.dp).background(TvCinemaCard, RoundedCornerShape(4.dp)))
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(0.86f).height(12.dp).background(Graphite))
+                Box(Modifier.fillMaxWidth(0.86f).height(12.dp).background(TvCinemaCard, RoundedCornerShape(4.dp)))
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(0.60f).height(12.dp).background(Graphite))
+                Box(Modifier.fillMaxWidth(0.60f).height(12.dp).background(TvCinemaCard, RoundedCornerShape(4.dp)))
                 Spacer(Modifier.height(20.dp))
-                Box(Modifier.width(188.dp).height(48.dp).background(SurfaceHigher, FullShape))
+                Box(Modifier.width(188.dp).height(48.dp).background(TvCinemaCardRaised, FullShape))
             }
         }
         Spacer(Modifier.height(18.dp))
         Text(
             text = "Memuat detail…",
             style = EditorialType.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
     }
 }
@@ -1108,14 +1224,14 @@ private fun TvDetailError(
             Text(
                 text = "Gagal memuat detail",
                 style = EditorialType.headlineMd.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
-                color = TextHeadline,
+                color = TvFocusWhite,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = friendly,
                 style = EditorialType.body.copy(fontSize = 16.sp, lineHeight = 22.sp),
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 textAlign = TextAlign.Center,
             )
             if (friendly != message && message.isNotBlank()) {
@@ -1133,13 +1249,20 @@ private fun TvDetailError(
             Box(
                 modifier = Modifier
                     .focusRequester(retryFocus)
-                    .tvClickable(shape = FullShape, focusScale = 1.06f, onClickLabel = "Coba lagi", role = Role.Button, onClick = onRetry)
+                    .tvClickable(
+                        shape = FullShape,
+                        focusScale = 1.07f,
+                        glowColor = TvFocusWhite,
+                        onClickLabel = "Coba lagi",
+                        role = Role.Button,
+                        onClick = onRetry,
+                    )
                     .clip(FullShape)
-                    .background(JazeeraOrange)
+                    .background(TvFocusWhite)
                     .padding(horizontal = 28.dp, vertical = 13.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = "Coba lagi", style = TvDetailButtonStyle, color = Ink, maxLines = 1)
+                Text(text = "Coba lagi", style = TvDetailButtonStyle, color = TvCinemaInk, maxLines = 1)
             }
         }
     }

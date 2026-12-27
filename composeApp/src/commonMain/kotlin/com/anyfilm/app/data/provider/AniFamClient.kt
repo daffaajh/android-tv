@@ -207,7 +207,10 @@ class AniFamClient {
         return AniFamPlay(
             track = obj.text("track") ?: track,
             tracks = obj.array("tracks").mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { value -> value.isNotBlank() } },
-            sources = obj.array("sources").mapNotNull { parseSource(it) }.filter { it.url.isNotBlank() },
+            sources = obj.array("sources")
+                .mapNotNull { parseSource(it) }
+                .filter { it.url.isNotBlank() }
+                .sortedByDescending { it.url.startsWith("https://", ignoreCase = true) },
         )
     }
 
@@ -407,9 +410,11 @@ private fun parseSource(element: JsonElement): AniFamSource? {
     }
     val intro = (obj["skip"] as? JsonObject)?.array("intro")
         ?.mapNotNull { (it as? JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() }
+    val rawUrl = obj.text("url")?.trim().orEmpty()
+    val normalizedUrl = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
     return AniFamSource(
         serverId = obj.intValue("server_id"),
-        url = obj.text("url") ?: "",
+        url = normalizedUrl,
         headers = (obj["media_headers"] as? JsonObject)?.stringValues().orEmpty(),
         qualities = qualities,
         subtitles = subtitles,

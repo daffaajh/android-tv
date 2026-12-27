@@ -121,7 +121,7 @@ actual fun QrScannerView(
         when {
             !hasCamera -> ScannerNotice(
                 title = "Kamera tidak tersedia",
-                message = "Perangkat ini tidak punya kamera. Masukkan kode dari QR TV di bawah.",
+                message = "Perangkat ini tidak punya kamera untuk memindai QR TV.",
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -133,13 +133,13 @@ actual fun QrScannerView(
 
             cameraError -> ScannerNotice(
                 title = "Kamera tidak bisa dibuka",
-                message = "Masukkan kode dari QR TV di bawah, atau tutup lalu buka lagi dialog ini.",
+                message = "Tutup lalu buka lagi dialog ini untuk mencoba memindai QR TV.",
                 modifier = Modifier.fillMaxSize(),
             )
 
             else -> ScannerNotice(
                 title = "Izin kamera diperlukan",
-                message = "Scan QR TV membutuhkan kamera. Izinkan kamera, atau masukkan kode dari QR TV di bawah.",
+                message = "Scan QR TV membutuhkan kamera. Izinkan akses kamera untuk memindai QR di layar TV.",
                 modifier = Modifier.fillMaxSize(),
                 action = {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

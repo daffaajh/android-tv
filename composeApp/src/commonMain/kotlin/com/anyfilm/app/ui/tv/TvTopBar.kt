@@ -1,6 +1,7 @@
 package com.anyfilm.app.ui.tv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,20 +27,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.theme.AppFontFamily
-import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.Error
-import com.anyfilm.app.theme.HairlineDark
-import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.Success
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaGlass
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvFocusWhite
 import kotlinx.coroutines.delay
 
 /** Tab labels shown in the TV top navigation; indices match App's Tabs list. */
@@ -88,7 +91,17 @@ fun TvTopBar(
         runCatching { activeFocus.requestFocus() }
     }
 
-    Column(modifier.fillMaxWidth().background(CanvasDark)) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to TvCinemaInk,
+                    0.75f to TvCinemaGlass,
+                    1f to TvCinemaGlass.copy(alpha = 0.78f),
+                ),
+            ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -96,15 +109,22 @@ fun TvTopBar(
                 .padding(horizontal = BarPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Brand wordmark: white "ANY" + brand-orange "FILM".
+            // Brand wordmark: crimson accent bar + white "ANY" + brand-orange "FILM".
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(20.dp)
+                        .background(TvCinemaCrimson, BadgeShape),
+                )
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = "ANY",
-                    color = Color.White,
+                    color = TvFocusWhite,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Black,
-                    fontSize = 21.sp,
-                    letterSpacing = 1.2.sp,
+                    fontSize = 22.sp,
+                    letterSpacing = 1.4.sp,
                     maxLines = 1,
                 )
                 Text(
@@ -112,8 +132,8 @@ fun TvTopBar(
                     color = JazeeraOrange,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Black,
-                    fontSize = 21.sp,
-                    letterSpacing = 1.2.sp,
+                    fontSize = 22.sp,
+                    letterSpacing = 1.4.sp,
                     maxLines = 1,
                 )
             }
@@ -121,7 +141,7 @@ fun TvTopBar(
 
             // Primary navigation tabs.
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvTabs.forEachIndexed { index, label ->
@@ -138,26 +158,30 @@ fun TvTopBar(
 
             Spacer(Modifier.weight(1f))
 
-            // Connection status: always visible, reconnect affordance only when offline.
+            // Connection status: subtle frosted pill, reconnect CTA when offline.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
+                    modifier = Modifier
+                        .background(TvCinemaCard.copy(alpha = 0.85f), TvPillShape)
+                        .border(1.dp, TvCinemaStroke, TvPillShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(8.dp)
                             .background(if (online) Success else Error, CircleShape),
                     )
                     Text(
                         text = if (online) "Online" else "Offline",
-                        color = if (online) TextSecondary else TextHeadline,
+                        color = if (online) TvCinemaMuted else TvFocusWhite,
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
                         maxLines = 1,
                     )
                 }
@@ -166,28 +190,29 @@ fun TvTopBar(
                         modifier = Modifier
                             .tvClickable(
                                 shape = TvPillShape,
-                                focusScale = 1.05f,
+                                focusScale = 1.07f,
+                                glowColor = TvFocusWhite,
                                 onClickLabel = "Sambung ulang",
                                 role = Role.Button,
                                 onClick = onReconnect,
                             )
-                            .background(JazeeraOrange, TvPillShape)
+                            .background(TvFocusWhite, TvPillShape)
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "Sambung ulang",
-                            color = Ink,
+                            color = TvCinemaInk,
                             fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.sp,
                             maxLines = 1,
                         )
                     }
                 }
             }
         }
-        HorizontalDivider(color = HairlineDark)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TvCinemaStroke))
     }
 }
 
@@ -208,9 +233,8 @@ private fun TvTab(
     var focused by remember { mutableStateOf(false) }
     val pill = TvPillShape
     val pillColor = when {
-        focused && active -> JazeeraOrange.copy(alpha = 0.24f)
-        focused -> Color.White.copy(alpha = 0.11f)
-        active -> Color.White.copy(alpha = 0.05f)
+        focused -> TvFocusWhite.copy(alpha = 0.18f)
+        active -> TvFocusWhite.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
     Column(
@@ -220,12 +244,13 @@ private fun TvTab(
             .tvSelectable(
                 selected = active,
                 shape = pill,
-                focusScale = 1.05f,
+                focusScale = 1.06f,
+                glowColor = TvFocusWhite,
                 role = Role.Tab,
                 onClick = onClick,
             )
             .background(pillColor, pill)
-            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 7.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
@@ -234,25 +259,25 @@ private fun TvTab(
         ) {
             Text(
                 text = label,
-                color = if (active) Color.White else TextSecondary.copy(alpha = 0.82f),
+                color = if (active || focused) TvFocusWhite else TvCinemaMuted,
                 fontFamily = AppFontFamily,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 17.sp,
+                fontWeight = if (active || focused) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 16.sp,
                 maxLines = 1,
             )
             if (badgeCount > 0) {
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                        .background(JazeeraOrange, BadgeShape)
+                        .background(TvCinemaCrimson, BadgeShape)
                         .padding(horizontal = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = if (badgeCount > 9) "9+" else badgeCount.toString(),
-                        color = Ink,
+                        color = TvFocusWhite,
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Black,
                         fontSize = 11.sp,
                         lineHeight = 13.sp,
                         maxLines = 1,
@@ -261,13 +286,13 @@ private fun TvTab(
             }
         }
         Spacer(Modifier.height(5.dp))
-        // Active-tab underline keeps the current section readable from 3m
+        // Active-tab crimson underline keeps the current section readable from 3m
         // even when focus is down in the content.
         Box(
             modifier = Modifier
-                .width(22.dp)
+                .width(if (active) 26.dp else 0.dp)
                 .height(3.dp)
-                .background(if (active) JazeeraOrange else Color.Transparent, BadgeShape),
+                .background(if (active) TvCinemaCrimson else Color.Transparent, BadgeShape),
         )
     }
 }

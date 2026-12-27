@@ -198,7 +198,6 @@ fun PlayerScreen(
     // --- Pairing TV State ---
     val isTvDevice = remember { deviceSupportsTv() }
     var pairingDialogOpen by remember(request) { mutableStateOf(false) }
-    var pairingCode by remember(request) { mutableStateOf("") }
     var pairingStatus by remember(request) { mutableStateOf<String?>(null) }
     var pairingProgress by remember(request) { mutableStateOf(0) }
     var isPairing by remember(request) { mutableStateOf(false) }
@@ -295,7 +294,7 @@ fun PlayerScreen(
     // A playback error that the one-shot auto-fallback is about to handle does
     // not flash the error card; once the hop is spent the card shows instead.
     val tvAutoFallbackPending = tvUi && playbackError != null && !autoFallbackDone && !forcingReload &&
-        busyDeviceName == null && streams.size > 1 && streams.any { it.url != streamUrl }
+        busyDeviceName == null && streams.any { it.url != streamUrl }
     val tvErrorVisible = tvUi && !tvConflictVisible && !forcingReload && !tvPrepareVisible &&
         !tvAutoFallbackPending && (playbackError != null || tvStreamFailure)
     val tvOverlayVisible = tvConflictVisible || tvPrepareVisible || tvErrorVisible
@@ -401,6 +400,8 @@ fun PlayerScreen(
                 } else {
                     hlsVariants = emptyList()
                 }
+            } else if (streamUrl.isBlank()) {
+                loadError = "Tidak ada stream HTTPS yang tersedia untuk judul ini. Coba server atau judul lain."
             }
             val seeded = request.initialSubtitles.map { MovieBoxSubtitle(lanName = it.label, url = it.url) }
             // Captions hang off the mobile play-info streamId (even though that
@@ -670,7 +671,7 @@ fun PlayerScreen(
         if (!tvUi || forcingReload) return@LaunchedEffect
         if (controller.state.errorMessage == null) return@LaunchedEffect
         if (autoFallbackDone || busyDeviceName != null) return@LaunchedEffect
-        if (streams.size <= 1 || streams.none { it.url != streamUrl }) return@LaunchedEffect
+        if (streams.none { it.url != streamUrl }) return@LaunchedEffect
         autoFallbackDone = true
         val resumeAt = lastPositionMs.takeIf { it > 0 } ?: pendingSeekMs
         tryNextStream()
@@ -759,7 +760,7 @@ fun PlayerScreen(
             throw e
         } catch (e: Exception) {
             val message = e.message.orEmpty()
-            if (isDeviceBusyError(message)) {
+            if (isDeviceBusyError(e)) {
                 val busyError = e as? BackendException
                 busyDeviceName = busyError?.activeDeviceName?.takeIf { it.isNotBlank() }
                     ?: activeDeviceName(message)
@@ -786,7 +787,7 @@ fun PlayerScreen(
                 val message = e.message.orEmpty()
                 // Session moved to another device: stop heartbeating and never
                 // stop that device's stream on dispose.
-                if (isSessionLostError(message)) {
+                if (isSessionLostError(e)) {
                     backendSessionActive = false
                     val busyError = e as? BackendException
                     val ownerId = busyError?.activeDeviceId
@@ -2123,17 +2124,34 @@ private fun mergeDubOptions(current: List<DubOption>, extrasDubs: List<MovieBoxD
     return result
 }
 
-/** The backend's 409 ("another device is streaming") arrives as an exception message. */
-private fun isDeviceBusyError(message: String): Boolean =
-    message.contains("sedang menonton", ignoreCase = true) ||
-        message.contains("device_busy", ignoreCase = true) ||
-        message.contains("409")
+/**
+ * True only when the backend rejected playback because another device owns the
+ * active stream (`device_busy`). Other 409 codes such as `source_not_supported`
+ * must never block local playback or show a fake conflict card.
+ */
+private fun isDeviceBusyError(error: Throwable): Boolean {
+    val backend = error as? BackendException
+    if (backend != null) {
+        if (backend.code.equals("device_busy", ignoreCase = true)) return true
+        if (backend.code.isNotBlank() && !backend.code.startsWith("http_")) return false
+    }
+    val message = error.message.orEmpty()
+    return message.contains("sedang menonton", ignoreCase = true) ||
+        message.contains("device_busy", ignoreCase = true)
+}
 
 /** Heartbeat 409: this device no longer owns the account's session. */
-private fun isSessionLostError(message: String): Boolean =
-    message.contains("Tidak ada sesi aktif", ignoreCase = true) ||
+private fun isSessionLostError(error: Throwable): Boolean {
+    val backend = error as? BackendException
+    if (backend != null) {
+        if (backend.code.equals("source_not_supported", ignoreCase = true)) return false
+        if (backend.code.equals("device_busy", ignoreCase = true)) return true
+    }
+    val message = error.message.orEmpty()
+    return message.contains("Tidak ada sesi aktif", ignoreCase = true) ||
         message.contains("sedang menonton", ignoreCase = true) ||
         message.contains("device_busy", ignoreCase = true)
+}
 
 /** Pull the device name out of "Akun ini sedang menonton di <device>. ...". */
 private fun activeDeviceName(message: String): String {

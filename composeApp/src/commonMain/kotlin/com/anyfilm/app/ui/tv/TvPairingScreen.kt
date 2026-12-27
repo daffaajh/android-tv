@@ -90,7 +90,7 @@ private const val MSG_QR_KEEP_EXPIRING =
  * Full-screen 10-foot TV pairing surface — QR only.
  *
  * The TV shows a large, high-contrast QR that a signed-in phone scans from the
- * AnyFilm app. Nothing here ever renders the pairing code as text: the code
+ * AnyFilm app. Nothing here ever renders a typeable code: the opaque token
  * only travels inside [PairingInitiateResponse.qrPayload] (or the fallback deep
  * link) and as the internal poll key.
  *
@@ -175,7 +175,7 @@ fun TvPairingScreen(
                     }
                 }
                 val status = try {
-                    client.checkPairingStatus(fresh.pairingCode, fresh.pollToken)
+                    client.checkPairingStatus(fresh.qrToken, fresh.pollToken)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -563,12 +563,12 @@ private fun QrPanel(session: PairingInitiateResponse?, done: Boolean, failed: Bo
 /**
  * The QR payload. Prefers the backend-provided deep link; if it is blank we
  * build the same deep link shape the phone expects from the session fields.
- * The pairing code only ever appears inside the encoded QR, never as text.
+ * The opaque token only ever appears inside the encoded QR, never as text.
  */
 private fun pairingQrPayload(session: PairingInitiateResponse): String {
     val payload = session.qrPayload.trim()
     if (payload.isNotEmpty()) return payload
-    return "anyfilm://pair?code=${session.pairingCode}&server=${session.serverUrl}"
+    return "anyfilm://pair?token=${session.qrToken}&server=${session.serverUrl}"
 }
 
 /** Static corner brackets drawn in the QR quiet zone; they never cover modules. */

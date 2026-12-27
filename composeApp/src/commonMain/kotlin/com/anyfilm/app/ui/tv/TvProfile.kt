@@ -47,18 +47,21 @@ import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.theme.Amber
 import com.anyfilm.app.theme.AppFontFamily
-import com.anyfilm.app.theme.CanvasDark
 import com.anyfilm.app.theme.EditorialType
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
 import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
-import com.anyfilm.app.theme.SurfaceDark
-import com.anyfilm.app.theme.SurfaceHigher
 import com.anyfilm.app.theme.Success
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCardRaised
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaStrokeMed
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -68,7 +71,7 @@ private val TvProfileHPadding = 48.dp
 private val TvAccountCardShape = RoundedCornerShape(20.dp)
 private val TvDeviceRowShape = RoundedCornerShape(14.dp)
 private val TvDeviceIconShape = RoundedCornerShape(12.dp)
-private val TvCurrentRowFill = Color(0xFF2A2118)
+private val TvCurrentRowFill = Color(0xFF261B1A)
 private const val DEVICE_REFRESH_MS = 10_000L
 
 // The TV top bar grabs the active tab ~80ms after composition; the account
@@ -201,12 +204,12 @@ fun TvProfileScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CanvasDark)
+            .background(TvCinemaSurface)
             .drawBehind {
-                // Static warm ambience in the top-left corner; no animation.
+                // Static cinema ambience in the top-left corner; no animation.
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF3D2711).copy(alpha = 0.55f), Color.Transparent),
+                        colors = listOf(TvCinemaCrimson.copy(alpha = 0.16f), Color.Transparent),
                         center = Offset(size.width * 0.08f, 0f),
                         radius = size.width * 0.55f,
                     ),
@@ -299,26 +302,26 @@ private fun TvProfileHeader(
         Column(Modifier.weight(1f)) {
             Text(
                 text = "PROFIL · ANYFILM",
-                style = EditorialType.labelBlack.copy(fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 1.6.sp),
-                color = JazeeraOrange,
+                style = EditorialType.labelBlack.copy(fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 1.6.sp),
+                color = TvCinemaCrimson,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "Akun",
-                color = TextHeadline,
+                color = TvFocusWhite,
                 fontFamily = AppFontFamily,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
                 fontSize = 32.sp,
                 lineHeight = 38.sp,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = email.ifBlank { "Akun tanpa email" },
-                color = TextHeadline,
+                color = TvFocusWhite.copy(alpha = 0.92f),
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
-                lineHeight = 28.sp,
+                fontSize = 21.sp,
+                lineHeight = 26.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -326,7 +329,7 @@ private fun TvProfileHeader(
             Text(
                 text = "Akun yang terhubung di TV ini",
                 style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp),
-                color = TextSecondary,
+                color = TvCinemaMuted,
             )
         }
         Spacer(Modifier.width(16.dp))
@@ -340,12 +343,12 @@ private fun TvSessionBadge(
     connected: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val accent = if (connected) Success else TextSecondary
+    val accent = if (connected) Success else TvCinemaMuted
     Row(
         modifier = modifier
             .clip(TvPillShape)
-            .background(accent.copy(alpha = 0.12f))
-            .border(1.dp, accent.copy(alpha = 0.28f), TvPillShape)
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.30f), TvPillShape)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -354,7 +357,7 @@ private fun TvSessionBadge(
         Text(
             text = if (connected) "TERHUBUNG" else "TIDAK TERHUBUNG",
             style = EditorialType.labelBlack.copy(fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 1.4.sp),
-            color = if (connected) Success else TextSecondary,
+            color = if (connected) Success else TvCinemaMuted,
         )
     }
 }
@@ -374,8 +377,8 @@ private fun TvDevicesCard(
     Column(
         modifier = modifier
             .clip(TvAccountCardShape)
-            .background(SurfaceDark)
-            .border(1.dp, HairlineDark.copy(alpha = 0.55f), TvAccountCardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, TvAccountCardShape)
             .padding(horizontal = 22.dp, vertical = 20.dp),
     ) {
         Row(
@@ -386,7 +389,7 @@ private fun TvDevicesCard(
                 Text(
                     text = "Daftar Perangkat",
                     style = EditorialType.headlineSm.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
-                    color = TextHeadline,
+                    color = TvFocusWhite,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -397,7 +400,7 @@ private fun TvDevicesCard(
                         else -> "Belum ada perangkat terdaftar"
                     },
                     style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -408,7 +411,7 @@ private fun TvDevicesCard(
             )
         }
         Spacer(Modifier.height(14.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(HairlineDark.copy(alpha = 0.6f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TvCinemaStroke))
         Spacer(Modifier.height(14.dp))
 
         when {
@@ -452,20 +455,22 @@ private fun TvRefreshPill(
             .focusRequester(focusRequester)
             .tvClickable(
                 shape = TvPillShape,
-                focusScale = 1.06f,
+                focusScale = 1.07f,
+                glowColor = TvFocusWhite,
                 role = Role.Button,
                 onClickLabel = "Muat ulang daftar perangkat",
                 onClick = onClick,
             )
             .clip(TvPillShape)
-            .background(Graphite)
+            .background(TvCinemaCardRaised)
+            .border(1.dp, TvCinemaStrokeMed, TvPillShape)
             .padding(horizontal = 20.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = if (loading) "Memuat…" else "Muat ulang",
             style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
-            color = if (loading) TextSecondary else TextHeadline,
+            color = if (loading) TvCinemaMuted else TvFocusWhite,
             maxLines = 1,
         )
     }
@@ -487,17 +492,16 @@ private fun TvDeviceRow(
             .fillMaxWidth()
             .tvClickable(
                 shape = TvDeviceRowShape,
-                focusScale = 1.012f,
+                focusScale = 1.02f,
+                glowColor = TvFocusWhite,
                 onClick = {},
             )
             .clip(TvDeviceRowShape)
-            .background(if (isCurrent) TvCurrentRowFill else SurfaceHigher)
-            .then(
-                if (isCurrent) {
-                    Modifier.border(1.dp, JazeeraOrange.copy(alpha = 0.45f), TvDeviceRowShape)
-                } else {
-                    Modifier
-                },
+            .background(if (isCurrent) TvCurrentRowFill else TvCinemaCardRaised)
+            .border(
+                1.dp,
+                if (isCurrent) TvCinemaCrimson.copy(alpha = 0.50f) else TvCinemaStroke,
+                TvDeviceRowShape,
             )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -506,12 +510,12 @@ private fun TvDeviceRow(
             modifier = Modifier
                 .size(48.dp)
                 .clip(TvDeviceIconShape)
-                .background(if (isCurrent) JazeeraOrange.copy(alpha = 0.18f) else Graphite.copy(alpha = 0.85f)),
+                .background(if (isCurrent) TvCinemaCrimsonSoft else TvCinemaCard),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = deviceInitial(device.name),
-                color = if (isCurrent) JazeeraOrange else TextHeadline,
+                color = if (isCurrent) TvFocusWhite else TvFocusWhite.copy(alpha = 0.88f),
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Black,
                 fontSize = 20.sp,
@@ -528,7 +532,7 @@ private fun TvDeviceRow(
                 Text(
                     text = device.name,
                     style = EditorialType.headlineSm.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-                    color = TextHeadline,
+                    color = TvFocusWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -539,7 +543,7 @@ private fun TvDeviceRow(
             Text(
                 text = tvDevicePlatformLabel(device.platform),
                 style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 18.sp),
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -556,14 +560,14 @@ private fun TvCurrentBadge(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(shape)
-            .background(JazeeraOrange.copy(alpha = 0.16f))
-            .border(1.dp, JazeeraOrange.copy(alpha = 0.55f), shape)
+            .background(TvCinemaCrimsonSoft)
+            .border(1.dp, TvCinemaCrimson.copy(alpha = 0.6f), shape)
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "TV ini",
-            color = JazeeraOrange,
+            text = "TV INI",
+            color = TvFocusWhite,
             fontFamily = AppFontFamily,
             fontWeight = FontWeight.Black,
             fontSize = 11.sp,
@@ -580,8 +584,8 @@ private fun TvPresencePill(
     online: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val dotColor = if (online) Success else TextSecondary
-    val textColor = if (online) Success else TextSecondary
+    val dotColor = if (online) Success else TvCinemaMuted
+    val textColor = if (online) Success else TvCinemaMuted
     Row(
         modifier = modifier
             .clip(TvPillShape)
@@ -610,18 +614,18 @@ private fun TvDevicesLoading(modifier: Modifier = Modifier) {
         Text(
             text = "Memuat perangkat…",
             style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp),
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
         repeat(2) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(TvDeviceRowShape)
-                    .background(SurfaceHigher)
+                    .background(TvCinemaCardRaised)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(48.dp).clip(TvDeviceIconShape).background(Graphite))
+                Box(Modifier.size(48.dp).clip(TvDeviceIconShape).background(TvCinemaCard))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Box(
@@ -629,7 +633,7 @@ private fun TvDevicesLoading(modifier: Modifier = Modifier) {
                             .fillMaxWidth(0.4f)
                             .height(14.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Graphite),
+                            .background(TvCinemaCard),
                     )
                     Spacer(Modifier.height(8.dp))
                     Box(
@@ -637,11 +641,11 @@ private fun TvDevicesLoading(modifier: Modifier = Modifier) {
                             .fillMaxWidth(0.24f)
                             .height(11.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Graphite.copy(alpha = 0.7f)),
+                            .background(TvCinemaCard.copy(alpha = 0.7f)),
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                Box(Modifier.width(88.dp).height(30.dp).clip(TvPillShape).background(Graphite.copy(alpha = 0.7f)))
+                Box(Modifier.width(88.dp).height(30.dp).clip(TvPillShape).background(TvCinemaCard.copy(alpha = 0.7f)))
             }
         }
     }
@@ -656,14 +660,14 @@ private fun TvDevicesEmpty(modifier: Modifier = Modifier) {
         Text(
             text = "Belum ada perangkat",
             style = EditorialType.headlineSm.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-            color = TextHeadline,
+            color = TvFocusWhite,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = "Perangkat yang memakai akun ini akan muncul di sini.",
             style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp),
-            color = TextSecondary,
+            color = TvCinemaMuted,
             textAlign = TextAlign.Center,
         )
     }
@@ -682,14 +686,14 @@ private fun TvDevicesError(
         Text(
             text = "Gagal memuat perangkat",
             style = EditorialType.headlineSm.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-            color = TextHeadline,
+            color = TvFocusWhite,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = friendlyErrorMessage(message),
             style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp),
-            color = TextSecondary,
+            color = TvCinemaMuted,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
@@ -697,20 +701,21 @@ private fun TvDevicesError(
             modifier = Modifier
                 .tvClickable(
                     shape = TvPillShape,
-                    focusScale = 1.06f,
+                    focusScale = 1.07f,
+                    glowColor = TvFocusWhite,
                     role = Role.Button,
                     onClickLabel = "Coba muat ulang daftar perangkat",
                     onClick = onRetry,
                 )
                 .clip(TvPillShape)
-                .background(Graphite)
-                .padding(horizontal = 20.dp, vertical = 11.dp),
+                .background(TvFocusWhite)
+                .padding(horizontal = 22.dp, vertical = 11.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "Coba lagi",
-                style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
-                color = TextHeadline,
+                style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Black),
+                color = TvCinemaInk,
                 maxLines = 1,
             )
         }
@@ -731,40 +736,40 @@ private fun TvSessionCard(
     Column(
         modifier = modifier
             .clip(TvAccountCardShape)
-            .background(SurfaceDark)
-            .border(1.dp, HairlineDark.copy(alpha = 0.55f), TvAccountCardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, TvAccountCardShape)
             .padding(horizontal = 22.dp, vertical = 20.dp),
     ) {
         Text(
             text = "SESI",
-            style = EditorialType.labelBlack.copy(fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 1.5.sp),
-            color = JazeeraOrange,
+            style = EditorialType.labelBlack.copy(fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 1.5.sp),
+            color = TvCinemaCrimson,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = "Keluar dari TV ini",
             style = EditorialType.headlineSm.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
-            color = TextHeadline,
+            color = TvFocusWhite,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = "Akun tetap aktif di perangkat lain. Setelah keluar, TV ini perlu pairing QR lagi untuk masuk.",
             style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 21.sp),
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
         Spacer(Modifier.height(16.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(HairlineDark.copy(alpha = 0.6f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TvCinemaStroke))
         Spacer(Modifier.height(14.dp))
         Text(
             text = "MASUK SEBAGAI",
             style = EditorialType.labelBlack.copy(fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 1.3.sp),
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
         Spacer(Modifier.height(3.dp))
         Text(
             text = email.ifBlank { "Akun tanpa email" },
             style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
-            color = TextHeadline,
+            color = TvFocusWhite,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -773,7 +778,7 @@ private fun TvSessionCard(
             Text(
                 text = name,
                 style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -786,22 +791,22 @@ private fun TvSessionCard(
                 .tvClickable(
                     shape = TvPillShape,
                     enabled = !loggingOut,
-                    focusScale = 1.04f,
-                    glowColor = JazeeraOrange,
+                    focusScale = 1.05f,
+                    glowColor = TvCinemaCrimson,
                     role = Role.Button,
                     onClickLabel = "Keluar dari akun di TV ini",
                     onClick = onLogoutClick,
                 )
                 .clip(TvPillShape)
-                .background(LiveRed.copy(alpha = 0.16f))
-                .border(2.dp, LiveRed, TvPillShape)
+                .background(TvCinemaCrimsonSoft)
+                .border(1.5.dp, TvCinemaCrimson, TvPillShape)
                 .padding(vertical = 15.dp, horizontal = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = if (loggingOut) "Keluar…" else "Keluar",
                 style = EditorialType.bodySm.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-                color = if (loggingOut) TextSecondary else TextHeadline,
+                color = if (loggingOut) TvCinemaMuted else TvFocusWhite,
                 maxLines = 1,
             )
         }
@@ -809,7 +814,7 @@ private fun TvSessionCard(
         Text(
             text = "Film yang sudah diunduh tetap tersimpan di TV ini.",
             style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 18.sp),
-            color = TextSecondary,
+            color = TvCinemaMuted,
         )
     }
 }
@@ -839,14 +844,14 @@ private fun TvLogoutDialog(
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         modifier = Modifier.width(520.dp),
-        containerColor = SurfaceDark,
+        containerColor = TvCinemaCard,
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp,
         title = {
             Text(
                 text = "Keluar dari akun di TV ini?",
                 style = EditorialType.headlineMd.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
-                color = TextHeadline,
+                color = TvFocusWhite,
             )
         },
         text = {
@@ -854,7 +859,7 @@ private fun TvLogoutDialog(
                 Text(
                     text = "Kamu perlu pairing QR lagi untuk masuk.",
                     style = EditorialType.body.copy(fontSize = 16.sp, lineHeight = 24.sp),
-                    color = TextSecondary,
+                    color = TvCinemaMuted,
                 )
                 if (error != null) {
                     Spacer(Modifier.height(12.dp))
@@ -873,21 +878,21 @@ private fun TvLogoutDialog(
                     .tvClickable(
                         shape = TvPillShape,
                         enabled = !busy,
-                        focusScale = 1.05f,
-                        glowColor = JazeeraOrange,
+                        focusScale = 1.06f,
+                        glowColor = TvCinemaCrimson,
                         role = Role.Button,
                         onClickLabel = "Keluar",
                         onClick = onConfirm,
                     )
                     .clip(TvPillShape)
-                    .background(LiveRed.copy(alpha = 0.9f))
+                    .background(TvCinemaCrimson)
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = if (busy) "Keluar…" else "Keluar",
                     style = EditorialType.bodySm.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
-                    color = TextHeadline,
+                    color = TvFocusWhite,
                     maxLines = 1,
                 )
             }
@@ -899,20 +904,22 @@ private fun TvLogoutDialog(
                     .tvClickable(
                         shape = TvPillShape,
                         enabled = !busy,
-                        focusScale = 1.05f,
+                        focusScale = 1.06f,
+                        glowColor = TvFocusWhite,
                         role = Role.Button,
                         onClickLabel = "Batal",
                         onClick = onDismiss,
                     )
                     .clip(TvPillShape)
-                    .background(Graphite)
+                    .background(TvCinemaCardRaised)
+                    .border(1.dp, TvCinemaStrokeMed, TvPillShape)
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Batal",
                     style = EditorialType.bodySm.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
-                    color = TextHeadline,
+                    color = TvFocusWhite,
                     maxLines = 1,
                 )
             }

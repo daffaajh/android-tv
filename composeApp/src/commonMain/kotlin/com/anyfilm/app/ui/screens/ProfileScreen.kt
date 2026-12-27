@@ -819,7 +819,7 @@ private fun AccountScreen(
             Text("PERANGKAT", style = EditorialType.labelBlack, color = TextHeadline)
             Spacer(Modifier.height(Spacing.sm))
             // Pairing is TV-initiated: the phone only scans the QR shown on the
-            // TV (or types its code) to attach that TV to this account.
+            // TV to attach that TV to this account.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

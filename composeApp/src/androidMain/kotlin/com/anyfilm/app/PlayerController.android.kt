@@ -21,6 +21,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -46,6 +47,13 @@ private const val MAX_AUTO_RETRIES = 3
 private const val RETRY_BASE_DELAY_MS = 900L
 private const val HTTP_CONNECT_TIMEOUT_MS = 15_000
 private const val HTTP_READ_TIMEOUT_MS = 20_000
+private const val DEFAULT_MEDIA_USER_AGENT =
+    "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+
+private fun normalizePlaybackUrl(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+}
 
 /**
  * Media3 ExoPlayer behind [PlayerController]. Mirrors the iOS controller:
@@ -107,16 +115,17 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
 
     internal fun setMedia(url: String, headers: Map<String, String>) {
         if (released) return
-        val sameMedia = url == loadedUrl && headers == loadedHeaders
+        val normalizedUrl = normalizePlaybackUrl(url)
+        val sameMedia = normalizedUrl == loadedUrl && headers == loadedHeaders
         // Re-sending the same URL while it is already loaded and healthy is a
         // no-op. After an error, a stop(), or when nothing is loaded yet the
         // media must be prepared again ("Coba lagi" with the same link).
-        val stillHealthy = sameMedia && url.isNotBlank() && !stoppedByUser &&
+        val stillHealthy = sameMedia && normalizedUrl.isNotBlank() && !stoppedByUser &&
             state.errorMessage == null && player.mediaItemCount > 0 &&
             player.playbackState != Player.STATE_IDLE
         if (stillHealthy) return
 
-        loadedUrl = url
+        loadedUrl = normalizedUrl
         loadedHeaders = headers
         cancelPendingRetry()
         if (!sameMedia) retryAttempt = 0
@@ -127,13 +136,19 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         state.durationMs = 0L
         state.videoSize = ""
         state.isPlaying = false
-        state.isBuffering = url.isNotBlank()
+        state.isBuffering = normalizedUrl.isNotBlank()
         preservedPositionMs = 0L
         PipState.clear()
         player.stop()
-        if (url.isBlank()) return
+        if (normalizedUrl.isBlank()) return
+        if (normalizedUrl.startsWith("http://", ignoreCase = true)) {
+            state.isBuffering = false
+            state.errorMessage =
+                "Tautan video menggunakan HTTP tidak aman yang diblokir demi keamanan. Coba stream lain."
+            return
+        }
 
-        prepare(url, headers, startPositionMs = 0L, autoPlay = true)
+        prepare(normalizedUrl, headers, startPositionMs = 0L, autoPlay = true)
     }
 
     /**
@@ -147,30 +162,40 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         startPositionMs: Long,
         autoPlay: Boolean,
     ) {
+        val normalizedUrl = normalizePlaybackUrl(url)
         val uri = when {
-            url.startsWith("file://") -> Uri.parse(url)
-            url.startsWith("/") -> Uri.fromFile(File(url))
-            else -> Uri.parse(url)
+            normalizedUrl.startsWith("file://") -> Uri.parse(normalizedUrl)
+            normalizedUrl.startsWith("/") -> Uri.fromFile(File(normalizedUrl))
+            else -> Uri.parse(normalizedUrl)
         }
-        val userAgent = headers.entries
+        val effectiveUserAgent = headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
             ?.value
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_MEDIA_USER_AGENT
+        val effectiveHeaders = LinkedHashMap<String, String>(headers.size + 1).apply {
+            putAll(headers)
+            if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                put("User-Agent", effectiveUserAgent)
+            }
+        }
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(headers)
+            .setUserAgent(effectiveUserAgent)
+            .setDefaultRequestProperties(effectiveHeaders)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(HTTP_CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
-        if (!userAgent.isNullOrBlank()) httpFactory.setUserAgent(userAgent)
+        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
 
         val item = MediaItem.fromUri(uri)
-        val source: MediaSource = if (isHlsUrl(url)) {
-            HlsMediaSource.Factory(httpFactory)
+        val source: MediaSource = if (isHlsUrl(normalizedUrl)) {
+            HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(item)
         } else {
             // Progressively downloaded MP4 (and DASH manifests, should a
             // provider ever return one) are inferred from the URI by Media3.
-            DefaultMediaSourceFactory(httpFactory).createMediaSource(item)
+            DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
         }
 
         player.setMediaSource(source, /* resetPosition = */ true)
@@ -574,7 +599,8 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
             }
         }
         PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "Sumber video tidak ditemukan."
-        PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> "Koneksi video tidak diizinkan oleh aplikasi."
+        PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
+            "Tautan video menggunakan HTTP tidak aman yang diblokir demi keamanan. Coba stream lain."
         PlaybackException.ERROR_CODE_IO_UNSPECIFIED, PlaybackException.ERROR_CODE_TIMEOUT ->
             "Gagal membaca data video dari server. Coba lagi."
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,

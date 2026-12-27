@@ -425,11 +425,11 @@ class BackendClient {
      * token from [initiatePairing]; the response then carries the account
      * handoff once the phone completes the pairing.
      */
-    suspend fun checkPairingStatus(pairingCode: String, pollToken: String = ""): PairingStatus {
+    suspend fun checkPairingStatus(qrToken: String, pollToken: String = ""): PairingStatus {
         val query = if (pollToken.isNotBlank()) mapOf("token" to pollToken) else emptyMap()
         val response = execute(
             httpMethod = HttpMethod.Get,
-            path = "/v1/pairing/status/${pairingCode.trim().uppercase().encodeURLPathPart()}",
+            path = "/v1/pairing/status/${qrToken.trim().encodeURLPathPart()}",
             payload = null,
             query = query,
             token = accessToken,
@@ -438,13 +438,14 @@ class BackendClient {
         return BackendJson.decodeFromString(PairingStatus.serializer(), response.bodyAsText())
     }
 
-    /** Phone side: binds the TV that owns [pairingCode] to this account. */
+    /** Phone side: binds the TV that owns [qrToken] (scanned from its QR) to this account. */
     suspend fun completePairing(
-        pairingCode: String,
+        qrToken: String,
         deviceName: String = defaultDeviceName(),
     ): PairingStatus {
         val response = call(HttpMethod.Post, "/v1/pairing/complete", buildJsonObject {
-            put("pairingCode", pairingCode.trim().uppercase())
+            // Opaque, case-sensitive token: never uppercase or transform it.
+            put("qrToken", qrToken.trim())
             put("deviceName", deviceName.take(60))
         })
         return BackendJson.decodeFromString(PairingStatus.serializer(), response.bodyAsText())
@@ -774,14 +775,14 @@ private data class HandoffResponse(
     val session: PlaybackSession? = null,
 )
 
-/** Result of `POST /v1/pairing/initiate`: the code/QR to show and the poll secret. */
+/** Result of `POST /v1/pairing/initiate`: the opaque QR token, payload and poll secret. */
 @Serializable
 data class PairingInitiateResponse(
-    val pairingCode: String,
+    val qrToken: String = "",
+    val qrPayload: String = "",
     val serverUrl: String = "",
     val expiresInSeconds: Int = 300,
     val pollToken: String = "",
-    val qrPayload: String = "",
     val status: String = "pending",
     val progress: Int = 0,
 )

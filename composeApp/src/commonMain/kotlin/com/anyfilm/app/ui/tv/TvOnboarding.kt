@@ -41,12 +41,15 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.theme.AppFontFamily
-import com.anyfilm.app.theme.CanvasDark
-import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.JazeeraOrange
-import com.anyfilm.app.theme.TextHeadline
-import com.anyfilm.app.theme.TextSecondary
+import com.anyfilm.app.theme.TvCinemaCard
+import com.anyfilm.app.theme.TvCinemaCrimson
+import com.anyfilm.app.theme.TvCinemaCrimsonSoft
+import com.anyfilm.app.theme.TvCinemaInk
+import com.anyfilm.app.theme.TvCinemaMuted
+import com.anyfilm.app.theme.TvCinemaStroke
+import com.anyfilm.app.theme.TvCinemaSurface
+import com.anyfilm.app.theme.TvFocusWhite
 
 /**
  * First-run 10-foot welcome screen for a TV that is not signed in yet.
@@ -99,14 +102,14 @@ fun TvOnboarding(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CanvasDark)
+            .background(Brush.verticalGradient(listOf(TvCinemaInk, TvCinemaSurface)))
             .drawBehind {
-                // Static warm vignette; zero per-frame cost.
+                // Static cinema crimson/warm vignette; zero per-frame cost.
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF341F0C), Color(0x00000000)),
-                        center = Offset(size.width * 0.5f, size.height * 0.42f),
-                        radius = size.width * 0.55f,
+                        colors = listOf(TvCinemaCrimson.copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(size.width * 0.5f, size.height * 0.36f),
+                        radius = size.width * 0.52f,
                     ),
                 )
             },
@@ -123,19 +126,19 @@ fun TvOnboarding(
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(112.dp)
+                        .size(116.dp)
                         .graphicsLayer {
                             scaleX = ringScale
                             scaleY = ringScale
                             alpha = ringAlpha
                         }
-                        .border(2.dp, JazeeraOrange, CircleShape),
+                        .border(2.dp, TvCinemaCrimson, CircleShape),
                 )
                 Box(
                     modifier = Modifier
                         .size(92.dp)
-                        .background(Graphite, CircleShape)
-                        .border(2.dp, JazeeraOrange.copy(alpha = 0.55f), CircleShape),
+                        .background(TvCinemaCard, CircleShape)
+                        .border(1.5.dp, TvCinemaStroke, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     TvOnboardingBrand(size = 48.dp, textSize = 19.sp)
@@ -146,7 +149,8 @@ fun TvOnboarding(
 
             Row(
                 modifier = Modifier
-                    .background(JazeeraOrange.copy(alpha = 0.14f), CircleShape)
+                    .background(TvCinemaCrimsonSoft, CircleShape)
+                    .border(1.dp, TvCinemaCrimson.copy(alpha = 0.35f), CircleShape)
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -155,15 +159,15 @@ fun TvOnboarding(
                     Modifier
                         .size(8.dp)
                         .graphicsLayer { alpha = dotAlpha }
-                        .background(JazeeraOrange, CircleShape),
+                        .background(TvCinemaCrimson, CircleShape),
                 )
                 Text(
                     text = "BELUM TERHUBUNG",
-                    color = JazeeraOrange,
+                    color = TvFocusWhite,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Black,
-                    fontSize = 14.sp,
-                    letterSpacing = 1.4.sp,
+                    fontSize = 13.sp,
+                    letterSpacing = 1.5.sp,
                 )
             }
 
@@ -171,17 +175,17 @@ fun TvOnboarding(
 
             Text(
                 text = "Sambungkan TV kamu ke AnyFilm",
-                color = TextHeadline,
+                color = TvFocusWhite,
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Black,
-                fontSize = 34.sp,
-                lineHeight = 40.sp,
+                fontSize = 36.sp,
+                lineHeight = 42.sp,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "Pairing lewat QR dari HP yang sudah login. Tekan tombol di bawah, lalu pindai QR di layar ini dengan aplikasi AnyFilm di HP. Akun, riwayat, dan lanjut menonton langsung tersinkron.",
-                color = TextSecondary,
+                color = TvCinemaMuted,
                 fontFamily = AppFontFamily,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
@@ -201,7 +205,7 @@ fun TvOnboarding(
 
             Text(
                 text = "Pairing hanya bisa dari HP yang sudah login.",
-                color = TextSecondary.copy(alpha = 0.8f),
+                color = TvCinemaMuted.copy(alpha = 0.8f),
                 fontFamily = AppFontFamily,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -213,14 +217,19 @@ fun TvOnboarding(
             Box(
                 modifier = Modifier
                     .focusRequester(connectFocus)
-                    .tvClickable(shape = TvPillShape, focusScale = 1.06f, onClick = onConnect)
-                    .background(JazeeraOrange, TvPillShape)
-                    .padding(horizontal = 40.dp, vertical = 16.dp),
+                    .tvClickable(
+                        shape = TvPillShape,
+                        focusScale = 1.07f,
+                        glowColor = TvFocusWhite,
+                        onClick = onConnect,
+                    )
+                    .background(TvFocusWhite, TvPillShape)
+                    .padding(horizontal = 42.dp, vertical = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Hubungkan TV",
-                    color = Ink,
+                    color = TvCinemaInk,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Black,
                     fontSize = 19.sp,
@@ -232,7 +241,7 @@ fun TvOnboarding(
 
             Text(
                 text = "Tekan OK di remote untuk mulai · kembali untuk keluar",
-                color = TextSecondary.copy(alpha = 0.68f),
+                color = TvCinemaMuted.copy(alpha = 0.68f),
                 fontFamily = AppFontFamily,
                 fontSize = 14.sp,
                 letterSpacing = 0.2.sp,
@@ -252,7 +261,7 @@ private fun TvOnboardingBrand(size: Dp, textSize: TextUnit) {
     ) {
         Text(
             text = "AF",
-            color = Ink,
+            color = TvCinemaInk,
             fontFamily = AppFontFamily,
             fontWeight = FontWeight.Black,
             fontSize = textSize,
@@ -266,21 +275,22 @@ private fun TvOnboardingBrand(size: Dp, textSize: TextUnit) {
 private fun OnboardingStep(number: String, label: String) {
     Row(
         modifier = Modifier
-            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(TvCinemaCard, RoundedCornerShape(14.dp))
+            .border(1.dp, TvCinemaStroke, RoundedCornerShape(14.dp))
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
             modifier = Modifier
                 .size(24.dp)
-                .background(JazeeraOrange.copy(alpha = 0.18f), CircleShape),
+                .background(TvCinemaCrimsonSoft, CircleShape)
+                .border(1.dp, TvCinemaCrimson.copy(alpha = 0.45f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = number,
-                color = JazeeraOrange,
+                color = TvFocusWhite,
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Black,
                 fontSize = 12.sp,
@@ -288,7 +298,7 @@ private fun OnboardingStep(number: String, label: String) {
         }
         Text(
             text = label,
-            color = TextHeadline,
+            color = TvFocusWhite,
             fontFamily = AppFontFamily,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,

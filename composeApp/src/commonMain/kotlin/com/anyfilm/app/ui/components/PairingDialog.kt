@@ -15,12 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,18 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.backend.BackendException
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.theme.EditorialType
 import com.anyfilm.app.theme.Graphite
-import com.anyfilm.app.theme.HairlineDark
 import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.JazeeraOrange
 import com.anyfilm.app.theme.LiveRed
@@ -62,20 +52,19 @@ import kotlinx.coroutines.launch
 /** How long the "TV terhubung" success state stays before the dialog closes. */
 private const val PAIRING_DONE_HOLD_MS = 1_200L
 
-/** Prefix of the QR payload encoded by the TV (`anyfilm://pair?code=...&server=...`). */
+/** Deep-link prefix encoded inside the TV's QR payload. */
 private const val PAIRING_URI_PREFIX = "anyfilm://pair"
 
 /**
  * TV pairing dialog, phone side only.
  *
- * Pairing is always initiated on the TV: the TV displays its QR (and 6-character
- * code) and this dialog scans that QR with the camera, then binds the TV to the
- * signed-in account via [SharedBackendClient.completePairing]. A phone can never
- * create a pairing session or show a code for another device.
+ * Pairing is always initiated on the TV: the TV displays its QR and this dialog
+ * scans that QR with the camera, then binds the TV to the signed-in account via
+ * [SharedBackendClient.completePairing]. A phone can never create a pairing session
+ * or show a code for another device.
  *
  * If the camera is unavailable, permission is denied, or the QR cannot be read,
- * the code printed on the TV can be typed in as a fallback. [onPaired] receives
- * the paired TV's device name when the backend reports one.
+ * the dialog shows a clear notice + retry button — NO option to type a code.
  */
 @Composable
 fun PairingDialog(
@@ -91,24 +80,23 @@ fun PairingDialog(
     var done by remember { mutableStateOf(false) }
     var pairedName by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var codeInput by remember { mutableStateOf("") }
 
-    /** Sends [rawCode] to the backend and binds the TV that owns it to this account. */
-    fun connect(rawCode: String) {
+    /** Sends [qrToken] to the backend and binds the TV that owns it to this account. */
+    fun connect(qrToken: String) {
         if (busy || done) return
-        val code = rawCode.trim().uppercase()
-        if (code.length !in 4..12 || !code.all { it.isLetterOrDigit() }) {
-            error = "Masukkan 6 karakter kode dari QR TV."
+        val token = qrToken.trim()
+        if (token.length !in 16..128) {
+            error = "QR TV tidak valid. Scan ulang QR yang tampil di layar TV."
             return
         }
         busy = true
         error = null
         scope.launch {
             try {
-                val result = client.completePairing(code)
+                val result = client.completePairing(token)
                 if (result.status == "failed" || result.status == "expired") {
                     error = result.error?.takeIf { it.isNotBlank() } ?: if (result.status == "expired") {
-                        "Kode pairing sudah kedaluwarsa. Minta TV menampilkan QR baru."
+                        "Sesi pairing sudah kedaluwarsa. Minta TV menampilkan QR baru."
                     } else {
                         "Pairing gagal. Coba lagi."
                     }
@@ -136,12 +124,12 @@ fun PairingDialog(
         // While connecting, after success, or while an error banner is shown
         // (waiting for "Scan lagi") the camera frames are ignored.
         if (busy || done || error != null) return
-        val code = parsePairingCode(payload)
-        if (code == null) {
+        val token = parsePairingQrToken(payload)
+        if (token == null) {
             error = "QR yang dipindai bukan QR pairing AnyFilm. Scan QR yang tampil di layar TV."
             return
         }
-        connect(code)
+        connect(token)
     }
 
     AlertDialog(
@@ -269,7 +257,9 @@ fun PairingDialog(
                                 textAlign = TextAlign.Center,
                             )
                             Spacer(Modifier.height(Spacing.sm))
-                            DarkPill("Scan lagi") { error = null }
+                            DarkPill("Scan lagi") {
+                                error = null
+                            }
                         } else if (!busy) {
                             Text(
                                 text = "Arahkan kamera ke QR di layar TV. TV akan otomatis terhubung ke akun ini.",
@@ -277,71 +267,6 @@ fun PairingDialog(
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center,
                             )
-                        }
-                        Spacer(Modifier.height(Spacing.lg))
-                        HorizontalDivider(color = HairlineDark)
-                        Spacer(Modifier.height(Spacing.md))
-                        Text(
-                            text = "Atau masukkan kode dari QR TV",
-                            style = EditorialType.caption,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(Spacing.xs))
-                        BasicTextField(
-                            value = codeInput,
-                            onValueChange = { raw ->
-                                codeInput = raw.uppercase().filter { it.isLetterOrDigit() }.take(6)
-                                if (error != null) error = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            textStyle = EditorialType.headlineSm.copy(
-                                color = TextHeadline,
-                                letterSpacing = 4.sp,
-                                textAlign = TextAlign.Center,
-                            ),
-                            singleLine = true,
-                            cursorBrush = SolidColor(JazeeraOrange),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Characters,
-                                keyboardType = KeyboardType.Ascii,
-                                imeAction = ImeAction.Done,
-                            ),
-                            decorationBox = { innerTextField ->
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(Spacing.sm))
-                                            .background(Graphite)
-                                            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (codeInput.isEmpty()) {
-                                            Text(
-                                                text = "ABC123",
-                                                style = EditorialType.headlineSm,
-                                                color = TextSecondary,
-                                                letterSpacing = 4.sp,
-                                            )
-                                        }
-                                        innerTextField()
-                                    }
-                                    Spacer(Modifier.height(Spacing.xs))
-                                    HorizontalDivider(color = HairlineDark)
-                                }
-                            },
-                        )
-                        Spacer(Modifier.height(Spacing.md))
-                        DarkPill(if (busy) "Menghubungkan TV…" else "Hubungkan") {
-                            if (!busy) {
-                                val typed = codeInput.trim()
-                                if (typed.length < 6) {
-                                    error = "Masukkan 6 karakter kode dari QR TV."
-                                } else {
-                                    connect(typed)
-                                }
-                            }
                         }
                     }
                 }
@@ -363,31 +288,32 @@ fun PairingDialog(
 }
 
 /**
- * Extracts the pairing code from a scanned TV QR payload:
- * `anyfilm://pair?code=XXXXXX&server=...` (query keys are matched
- * case-insensitively, the code is uppercased). A raw 6-character code is also
- * accepted as the TV prints it under the QR.
+ * Extracts the opaque pairing token from a scanned TV QR payload:
+ * `anyfilm://pair?token=<qrToken>&server=...`. The token is opaque and
+ * case-sensitive: no uppercasing, no trimming of its characters.
  */
-internal fun parsePairingCode(raw: String): String? {
+internal fun parsePairingQrToken(raw: String): String? {
     val text = raw.trim()
     if (text.isEmpty()) return null
-    if (text.length == 6 && text.all { it.isLetterOrDigit() }) return text.uppercase()
     if (!text.startsWith(PAIRING_URI_PREFIX, ignoreCase = true)) return null
     val query = text.substringAfter('?', missingDelimiterValue = "")
     if (query.isEmpty()) return null
-    val code = query.split('&')
+    val token = query.split('&')
         .mapNotNull { part ->
             val separator = part.indexOf('=')
             if (separator <= 0) null
             else part.substring(0, separator).trim().lowercase() to part.substring(separator + 1).trim()
         }
-        .firstOrNull { (key, _) -> key == "code" }
+        .firstOrNull { (key, _) -> key == "token" }
         ?.second
-        ?.uppercase()
         ?: return null
-    if (code.length !in 4..12 || !code.all { it.isLetterOrDigit() }) return null
-    return code
+    if (token.length !in 16..128) return null
+    if (!token.all { it in QR_TOKEN_CHARS }) return null
+    return token
 }
+
+/** Base64url alphabet plus the characters a QR scanner may deliver around it. */
+private const val QR_TOKEN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_="
 
 @Composable
 private fun PairingProgressBar(progress: Int) {
